@@ -1,0 +1,529 @@
+import { createInitialCandles, getTreeHalfWidthAtY, TREE_CENTER_X } from './treeData';
+
+/**
+ * High-resolution dual-layer offscreen cache for the finely-needled
+ * realistic spruce Christmas tree shaped closely after the reference silhouette:
+ * - Slender tapering crown leader under the 3D star
+ * - Distinct airy, upward-sweeping curved bough arms with forked sub-twigs
+ * - Lush rounded evergreen fan skirt completely concealing the trunk
+ * - Dual layers (`nightCanvas` & `litCanvas`) for smooth dark-night -> vibrant-green candle lighting
+ */
+export interface RealisticTreeCache {
+  nightCanvas: HTMLCanvasElement;
+  litCanvas: HTMLCanvasElement;
+  originX: number;
+  originY: number;
+  width: number;
+  height: number;
+}
+
+interface SprucePalette {
+  coreDark: string;
+  coreMid: string;
+  stem: string;
+  shadowNeedle: string;
+  deepNeedle: string;
+  midNeedle: string;
+  brightNeedle: string;
+  tipNeedle: string;
+}
+
+const NIGHT_PALETTE: SprucePalette = {
+  coreDark: '#03100a',
+  coreMid: '#071d12',
+  stem: '#102116',
+  shadowNeedle: '#04160e',
+  deepNeedle: '#082618',
+  midNeedle: '#103b25',
+  brightNeedle: '#1c5638',
+  tipNeedle: '#347755',
+};
+
+const LIT_PALETTE: SprucePalette = {
+  coreDark: '#061c07',
+  coreMid: '#0f360e',
+  stem: '#241e0e',
+  shadowNeedle: '#0b2d0b',
+  deepNeedle: '#154c12',
+  midNeedle: '#27741e',
+  brightNeedle: '#4ea32e',
+  tipNeedle: '#88cf4e',
+};
+
+const TREE_BOX_X = 8;
+const TREE_BOX_Y = 98;
+const TREE_BOX_W = 384;
+const TREE_BOX_H = 486;
+const SUPERSAMPLE = 2.5;
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+let cachedTree: RealisticTreeCache | null = null;
+
+export function getRealisticTreeCache(): RealisticTreeCache {
+  if (cachedTree) return cachedTree;
+
+  const nightCanvas = buildTreeLayer(NIGHT_PALETTE);
+  const litCanvas = buildTreeLayer(LIT_PALETTE);
+
+  cachedTree = {
+    nightCanvas,
+    litCanvas,
+    originX: TREE_BOX_X,
+    originY: TREE_BOX_Y,
+    width: TREE_BOX_W,
+    height: TREE_BOX_H,
+  };
+  return cachedTree;
+}
+
+interface MajorArmSpec {
+  /** Side: -1 = left, 1 = right */
+  side: -1 | 1;
+  /** Origin Y near the inner spine */
+  yStart: number;
+  /** Reach outward from center X */
+  reachX: number;
+  /** Upward sweep at tip (negative = sweeps up, positive = dips gently down) */
+  tipDy: number;
+  /** Curvature bow (positive = sags gracefully in middle then swoops up like a real spruce arm!) */
+  sag: number;
+  /** Secondary twig count branching off the arm */
+  twigs: number;
+  /** Needle fullness multiplier */
+  scale: number;
+}
+
+/**
+ * Hand-sculpted silhouette arms carefully traced from the reference spruce tree:
+ * slender spire at top, 9-10 lively asymmetric upward-curving arms per side with
+ * crisp open sky notches between them, flaring cleanly into the wide bottom tier.
+ */
+const OUTER_ARMS: MajorArmSpec[] = [
+  // Crown tight upward shoots hugging the spire tip
+  { side: -1, yStart: 158, reachX: 28, tipDy: -22, sag: 5, twigs: 1, scale: 0.72 },
+  { side: 1, yStart: 162, reachX: 29, tipDy: -22, sag: 5, twigs: 1, scale: 0.72 },
+
+  // Tier 2 (upper slender cone)
+  { side: -1, yStart: 192, reachX: 48, tipDy: -22, sag: 8, twigs: 2, scale: 0.78 },
+  { side: 1, yStart: 198, reachX: 52, tipDy: -20, sag: 9, twigs: 2, scale: 0.8 },
+
+  // Tier 3 (graceful protruding arms)
+  { side: -1, yStart: 232, reachX: 70, tipDy: -20, sag: 12, twigs: 2, scale: 0.84 },
+  { side: 1, yStart: 238, reachX: 74, tipDy: -18, sag: 12, twigs: 2, scale: 0.85 },
+
+  // Tier 4
+  { side: -1, yStart: 274, reachX: 90, tipDy: -16, sag: 14, twigs: 3, scale: 0.88 },
+  { side: 1, yStart: 282, reachX: 96, tipDy: -18, sag: 15, twigs: 3, scale: 0.9 },
+
+  // Tier 5 (airy indentation then strong mid-tree outward arm)
+  { side: -1, yStart: 318, reachX: 108, tipDy: -16, sag: 16, twigs: 3, scale: 0.92 },
+  { side: 1, yStart: 326, reachX: 112, tipDy: -14, sag: 16, twigs: 3, scale: 0.92 },
+
+  // Tier 6
+  { side: -1, yStart: 364, reachX: 128, tipDy: -16, sag: 19, twigs: 3, scale: 0.96 },
+  { side: 1, yStart: 372, reachX: 126, tipDy: -15, sag: 18, twigs: 3, scale: 0.96 },
+
+  // Tier 7 (prominent upturned lower-mid wings)
+  { side: -1, yStart: 410, reachX: 144, tipDy: -15, sag: 20, twigs: 3, scale: 1.0 },
+  { side: 1, yStart: 416, reachX: 146, tipDy: -14, sag: 20, twigs: 3, scale: 1.0 },
+
+  // Tier 8 (wide lower sweep)
+  { side: -1, yStart: 454, reachX: 162, tipDy: -12, sag: 22, twigs: 4, scale: 1.04 },
+  { side: 1, yStart: 460, reachX: 158, tipDy: -12, sag: 22, twigs: 4, scale: 1.04 },
+
+  // Tier 9 (widest signature bottom wings curving subtly upward at very tips!)
+  { side: -1, yStart: 496, reachX: 174, tipDy: -4, sag: 24, twigs: 4, scale: 1.08 },
+  { side: 1, yStart: 500, reachX: 176, tipDy: -6, sag: 24, twigs: 4, scale: 1.08 },
+
+  // Lower-outer rounded shoulder arms curving gently outward-downward into the rounded skirt
+  { side: -1, yStart: 516, reachX: 156, tipDy: 14, sag: 18, twigs: 3, scale: 1.02 },
+  { side: 1, yStart: 518, reachX: 158, tipDy: 14, sag: 18, twigs: 3, scale: 1.02 },
+];
+
+function buildTreeLayer(palette: SprucePalette): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(TREE_BOX_W * SUPERSAMPLE);
+  canvas.height = Math.round(TREE_BOX_H * SUPERSAMPLE);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  ctx.save();
+  ctx.scale(SUPERSAMPLE, SUPERSAMPLE);
+  ctx.translate(-TREE_BOX_X, -TREE_BOX_Y);
+
+  const rand = mulberry32(25122026);
+
+  // 1. Narrow organic shaded spine core (~50-56% width) so interior is lush while outer arms stay airy
+  const coreGrad = ctx.createRadialGradient(TREE_CENTER_X, 380, 14, TREE_CENTER_X, 395, 165);
+  coreGrad.addColorStop(0, palette.coreMid);
+  coreGrad.addColorStop(0.7, palette.coreDark);
+  coreGrad.addColorStop(1, palette.coreDark);
+  ctx.fillStyle = coreGrad;
+  ctx.beginPath();
+  ctx.moveTo(TREE_CENTER_X, 134);
+  for (let y = 148; y <= 516; y += 18) {
+    const hw = getTreeHalfWidthAtY(y) * 0.56;
+    ctx.lineTo(TREE_CENTER_X + hw, y);
+  }
+  ctx.quadraticCurveTo(TREE_CENTER_X, 554, TREE_CENTER_X - getTreeHalfWidthAtY(516) * 0.56, 516);
+  for (let y = 516; y >= 148; y -= 18) {
+    const hw = getTreeHalfWidthAtY(y) * 0.56;
+    ctx.lineTo(TREE_CENTER_X - hw, y);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  // 2. Back shadow pass of all major outer upward-curving arms (creates lush 3D depth)
+  for (const arm of OUTER_ARMS) {
+    drawCurvedMajorArm(ctx, arm, palette, rand, true);
+  }
+
+  // 3. Rounded bottom fan skirt (completely concealing the trunk, dipping to a soft pointed spruce hem!)
+  const skirtFronds = [
+    { startX: -88, startY: 510, endX: -128, endY: 546, sag: 12, scale: 0.98 },
+    { startX: -68, startY: 516, endX: -98, endY: 554, sag: 10, scale: 0.96 },
+    { startX: -48, startY: 520, endX: -66, endY: 558, sag: 8, scale: 0.95 },
+    { startX: -26, startY: 522, endX: -36, endY: 562, sag: 6, scale: 0.95 },
+    { startX: 0, startY: 518, endX: 0, endY: 568, sag: 0, scale: 1.0 }, // Center bottom tip
+    { startX: 26, startY: 522, endX: 36, endY: 562, sag: 6, scale: 0.95 },
+    { startX: 48, startY: 520, endX: 66, endY: 558, sag: 8, scale: 0.95 },
+    { startX: 68, startY: 516, endX: 98, endY: 554, sag: 10, scale: 0.96 },
+    { startX: 88, startY: 510, endX: 128, endY: 546, sag: 12, scale: 0.98 },
+  ];
+
+  for (const sf of skirtFronds) {
+    const x0 = TREE_CENTER_X + sf.startX;
+    const y0 = sf.startY;
+    const x2 = TREE_CENTER_X + sf.endX;
+    const y2 = sf.endY;
+    const cx = (x0 + x2) * 0.5;
+    const cy = (y0 + y2) * 0.5 + sf.sag;
+    drawCurvedSpruceBough(ctx, x0, y0 + 3, cx, cy + 3, x2, y2 + 2, palette, rand, sf.scale, true);
+    drawCurvedSpruceBough(ctx, x0, y0, cx, cy, x2, y2, palette, rand, sf.scale, false);
+  }
+
+  // 4. Primary sunlit/vibrant pass of all sculpted upward-sweeping outer arms (bottom to top)
+  for (let i = OUTER_ARMS.length - 1; i >= 0; i--) {
+    drawCurvedMajorArm(ctx, OUTER_ARMS[i], palette, rand, false);
+  }
+
+  // 5. Lush overlapping interior forward-facing spruce fronds filling the body with natural needle depth
+  const innerRows = 16;
+  for (let r = innerRows - 1; r >= 0; r--) {
+    const prog = r / (innerRows - 1);
+    const rowY = 162 + prog * 366;
+    const innerSpan = getTreeHalfWidthAtY(rowY) * 0.62;
+    const tufts = Math.max(2, Math.round(2 + prog * 5));
+
+    for (let j = 0; j < tufts; j++) {
+      const u = tufts === 1 ? 0 : (j / (tufts - 1)) * 2 - 1;
+      const x0 = TREE_CENTER_X + u * innerSpan * 0.62 + (rand() - 0.5) * 10;
+      const y0 = rowY + (rand() - 0.5) * 8;
+      const reach = (20 + prog * 26 + rand() * 10) * (0.85 + Math.abs(u) * 0.2);
+      const side = u === 0 ? (rand() < 0.5 ? -1 : 1) : Math.sign(u);
+
+      // Gentle upward-arching interior tufts so needle grain matches the outer boughs
+      const x2 = x0 + side * reach * (0.55 + Math.abs(u) * 0.45);
+      const y2 = y0 + (6 - prog * 4) + (rand() - 0.5) * 14;
+      const cx = (x0 + x2) * 0.5;
+      const cy = Math.max(y0, y2) + 7 + prog * 5;
+
+      drawCurvedSpruceBough(
+        ctx,
+        x0,
+        y0 + 3,
+        cx,
+        cy + 3,
+        x2,
+        y2 + 3,
+        palette,
+        rand,
+        0.74 + prog * 0.24,
+        true
+      );
+      drawCurvedSpruceBough(
+        ctx,
+        x0,
+        y0,
+        cx,
+        cy,
+        x2,
+        y2,
+        palette,
+        rand,
+        0.78 + prog * 0.26,
+        false
+      );
+    }
+  }
+
+  // 6. Dedicated cozy spruce pads directly beneath each of the 12 unchanged candle positions
+  //    so every brass candle holder rests visibly on dense pine needles
+  const candles = createInitialCandles();
+  for (const c of candles) {
+    const side = c.x < TREE_CENTER_X ? -1 : c.x > TREE_CENTER_X ? 1 : 0;
+    const x0 = c.x - side * 16;
+    const y0 = c.y + 4;
+    const x2 = c.x + (side === 0 ? 14 : side * 18);
+    const y2 = c.y + 1;
+    const cx = c.x;
+    const cy = c.y + 9;
+    drawCurvedSpruceBough(ctx, x0, y0 + 2, cx, cy + 2, x2, y2 + 2, palette, rand, 0.82, true);
+    drawCurvedSpruceBough(ctx, x0, y0, cx, cy, x2, y2, palette, rand, 0.85, false);
+    if (side === 0) {
+      drawCurvedSpruceBough(ctx, c.x + 14, y0, c.x, cy, c.x - 16, y2, palette, rand, 0.82, false);
+    }
+  }
+
+  // 7. Crisp slender vertical spruce spire leader rising right up into the star socket
+  drawCurvedSpruceBough(
+    ctx,
+    TREE_CENTER_X,
+    158,
+    TREE_CENTER_X,
+    134,
+    TREE_CENTER_X,
+    110,
+    palette,
+    rand,
+    0.84,
+    false
+  );
+  // Twin delicate upward-hugging crown twigs flanking the vertical spire (as in reference!)
+  drawCurvedSpruceBough(
+    ctx,
+    TREE_CENTER_X - 2,
+    160,
+    TREE_CENTER_X - 11,
+    144,
+    TREE_CENTER_X - 17,
+    126,
+    palette,
+    rand,
+    0.72,
+    false
+  );
+  drawCurvedSpruceBough(
+    ctx,
+    TREE_CENTER_X + 2,
+    160,
+    TREE_CENTER_X + 11,
+    144,
+    TREE_CENTER_X + 17,
+    126,
+    palette,
+    rand,
+    0.72,
+    false
+  );
+
+  ctx.restore();
+  return canvas;
+}
+
+/**
+ * Paints one sculpted upward-curving major spruce bough arm plus its natural forked sub-twigs
+ */
+function drawCurvedMajorArm(
+  ctx: CanvasRenderingContext2D,
+  arm: MajorArmSpec,
+  palette: SprucePalette,
+  rand: () => number,
+  isShadowPass: boolean
+): void {
+  const jitterY = isShadowPass ? 5 : 0;
+  const x0 = TREE_CENTER_X + arm.side * 6;
+  const y0 = arm.yStart + jitterY;
+  const x2 = TREE_CENTER_X + arm.side * (arm.reachX + (isShadowPass ? -4 : 0));
+  const y2 = arm.yStart + arm.tipDy + jitterY;
+
+  // Control point dips softly in the middle so the arm swoops gracefully UPWARD toward its tip
+  const cx = x0 + (x2 - x0) * 0.56;
+  const cy = Math.max(y0, y2) + arm.sag;
+
+  drawCurvedSpruceBough(ctx, x0, y0, cx, cy, x2, y2, palette, rand, arm.scale, isShadowPass);
+
+  // Forked lateral spruce sub-twigs creating the airy, organic multi-tip silhouette of the reference
+  for (let k = 0; k < arm.twigs; k++) {
+    const u = 0.34 + (k / Math.max(1, arm.twigs)) * 0.44;
+    const inv = 1 - u;
+    const bx = inv * inv * x0 + 2 * inv * u * cx + u * u * x2;
+    const by = inv * inv * y0 + 2 * inv * u * cy + u * u * y2;
+
+    // Tangent direction along the main bough curve
+    const tx = 2 * inv * (cx - x0) + 2 * u * (x2 - cx);
+    const ty = 2 * inv * (cy - y0) + 2 * u * (y2 - cy);
+    const baseAngle = Math.atan2(ty, tx);
+
+    // Alternate slight upward & outward-lower fork angles
+    const forkDir = k % 2 === 0 ? -1 : 1;
+    const twigAngle = baseAngle + forkDir * arm.side * (0.36 + (rand() - 0.5) * 0.14);
+    const twigLen = (18 + arm.reachX * 0.16) * (1 - u * 0.32);
+
+    const ex = bx + Math.cos(twigAngle) * twigLen;
+    const ey = by + Math.sin(twigAngle) * twigLen - 3; // slight upward lift at twig tip
+    const tcx = (bx + ex) * 0.5;
+    const tcy = (by + ey) * 0.5 + 4;
+
+    drawCurvedSpruceBough(
+      ctx,
+      bx,
+      by,
+      tcx,
+      tcy,
+      ex,
+      ey,
+      palette,
+      rand,
+      arm.scale * 0.84,
+      isShadowPass
+    );
+  }
+}
+
+/**
+ * Paints a finely-needled spruce bough along a smooth quadratic Bézier curve (x0,y0 -> cx,cy -> x2,y2)
+ * with dense directional pine needles and crisp bright sunlit tips.
+ */
+function drawCurvedSpruceBough(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  y0: number,
+  cx: number,
+  cy: number,
+  x2: number,
+  y2: number,
+  palette: SprucePalette,
+  rand: () => number,
+  densityScale: number,
+  isShadowPass: boolean
+): void {
+  const approxLen =
+    Math.hypot(cx - x0, cy - y0) + Math.hypot(x2 - cx, y2 - cy);
+  if (approxLen < 4) return;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+
+  // Subtle dark woody spine hidden within the needles
+  ctx.strokeStyle = palette.stem;
+  ctx.lineWidth = Math.max(1.0, 1.55 * densityScale);
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.quadraticCurveTo(cx, cy, x2, y2);
+  ctx.stroke();
+
+  const steps = Math.max(9, Math.round(approxLen * 0.62));
+  const needleBaseLen = 6.2 + densityScale * 3.4;
+
+  for (let i = 0; i <= steps; i++) {
+    const u = i / steps;
+    const inv = 1 - u;
+    const px = inv * inv * x0 + 2 * inv * u * cx + u * u * x2;
+    const py = inv * inv * y0 + 2 * inv * u * cy + u * u * y2;
+
+    const tx = 2 * inv * (cx - x0) + 2 * u * (x2 - cx);
+    const ty = 2 * inv * (cy - y0) + 2 * u * (y2 - cy);
+    const tangentAngle = Math.atan2(ty, tx);
+
+    // Taper smoothly at the base and into a crisp pointed evergreen tip
+    const taper = u < 0.14 ? 0.62 + u * 2.6 : 1 - Math.pow(u, 2.0) * 0.52;
+    const nLen = needleBaseLen * taper * (0.82 + rand() * 0.34);
+
+    for (const side of [-1, 1]) {
+      // Spruce needles sweep forward along the shoot at ~30°–55°
+      const splay = side * (0.52 + (1 - u) * 0.34 + (rand() - 0.5) * 0.16);
+      const nAng = tangentAngle + splay;
+      const nx = px + Math.cos(nAng) * nLen;
+      const ny = py + Math.sin(nAng) * nLen;
+
+      if (isShadowPass) {
+        ctx.strokeStyle = rand() > 0.45 ? palette.shadowNeedle : palette.deepNeedle;
+        ctx.lineWidth = 1.3;
+      } else {
+        const pick = rand() + u * 0.48;
+        if (pick > 1.08) {
+          ctx.strokeStyle = palette.tipNeedle;
+          ctx.lineWidth = 0.88;
+        } else if (pick > 0.72) {
+          ctx.strokeStyle = palette.brightNeedle;
+          ctx.lineWidth = 1.02;
+        } else if (pick > 0.32) {
+          ctx.strokeStyle = palette.midNeedle;
+          ctx.lineWidth = 1.12;
+        } else {
+          ctx.strokeStyle = palette.deepNeedle;
+          ctx.lineWidth = 1.18;
+        }
+      }
+
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(nx, ny);
+      ctx.stroke();
+    }
+  }
+
+  // Feathery bright needle rosette fanning cleanly at the branch tip
+  if (!isShadowPass) {
+    const tipAngle = Math.atan2(y2 - cy, x2 - cx);
+    for (let k = -2; k <= 2; k++) {
+      const a = tipAngle + k * 0.27 + (rand() - 0.5) * 0.08;
+      const len = (5.0 + rand() * 3.2) * densityScale;
+      ctx.strokeStyle = Math.abs(k) <= 1 ? palette.tipNeedle : palette.brightNeedle;
+      ctx.lineWidth = 0.88;
+      ctx.beginPath();
+      ctx.moveTo(x2 - Math.cos(tipAngle) * 1.5, y2 - Math.sin(tipAngle) * 1.5);
+      ctx.lineTo(x2 + Math.cos(a) * len, y2 + Math.sin(a) * len);
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Draws the realistic finely-needled spruce tree blending seamlessly from deep
+ * nocturnal pine green into vibrant emerald spruce green as candles are lit.
+ */
+export function drawRealisticSpruceTree(
+  ctx: CanvasRenderingContext2D,
+  warmth: number
+): void {
+  const cache = getRealisticTreeCache();
+  ctx.save();
+
+  // Base nocturnal evergreen spruce
+  ctx.drawImage(
+    cache.nightCanvas,
+    cache.originX,
+    cache.originY,
+    cache.width,
+    cache.height
+  );
+
+  // Smoothly illuminate into vibrant sunlit emerald green as candles & star turn on
+  if (warmth > 0.005) {
+    const litAlpha = Math.max(0, Math.min(1, Math.pow(warmth, 0.76)));
+    ctx.globalAlpha = litAlpha;
+    ctx.drawImage(
+      cache.litCanvas,
+      cache.originX,
+      cache.originY,
+      cache.width,
+      cache.height
+    );
+  }
+
+  ctx.restore();
+}

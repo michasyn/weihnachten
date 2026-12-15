@@ -1,0 +1,621 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Camera, Check, RotateCcw, Trash2, Volume2, VolumeX } from 'lucide-react';
+import { soundEngine } from './audio/soundEngine';
+import { DecorationBar } from './components/DecorationBar';
+import { GreetingLetterModal } from './components/GreetingLetterModal';
+import { WelcomeOverlay } from './components/WelcomeOverlay';
+import {
+  clientToStage,
+  computeStageTransform,
+  createAmbientState,
+  exportSceneToPngBlob,
+  renderChristmasScene,
+  RendererAmbientState,
+  spawnCandleSmoke,
+  spawnSparkles,
+  StageTransform,
+  stepAmbient,
+} from './scene/christmasRenderer';
+import {
+  BAUBLE_PALETTES,
+  clampGiftPosition,
+  createInitialCandles,
+  GIFT_STYLES,
+  isInGiftZone,
+  isInsideTreeSilhouette,
+  SPECIAL_GIFT,
+  STAR_POS,
+} from './scene/treeData';
+import {
+  BaublePaletteId,
+  DecorationTool,
+  GarlandStyle,
+  NatureVariant,
+  PlacedGift,
+  PlacedOrnament,
+  SceneState,
+  UndoEntry,
+} from './types';
+
+function createInitialScene(): SceneState {
+  return {
+    candles: createInitialCandles(),
+    starLit: false,
+    starChangedAt: 0,
+    ornaments: [],
+    gifts: [],
+    garlandStyle: 0,
+    garlandChangedAt: 0,
+    greetingOpened: false,
+  };
+}
+
+export default function App() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const ambientRef = useRef<RendererAmbientState | null>(null);
+  const transformRef = useRef<StageTransform>(computeStageTransform(400, 720));
+
+  const [started, setStarted] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [letterOpen, setLetterOpen] = useState(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const [activeTool, setActiveTool] = useState<DecorationTool>(null);
+  const [baublePalette, setBaublePalette] = useState<BaublePaletteId>('mix');
+  const [natureVariant, setNatureVariant] = useState<NatureVariant>('mix');
+  const [scene, setScene] = useState<SceneState>(createInitialScene);
+  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+
+  // Mirror latest scene into a ref for zero-overhead 60fps Canvas loop
+  const sceneRef = useRef<SceneState>(scene);
+  sceneRef.current = scene;
+
+  const toastTimerRef = useRef<number | null>(null);
+  const showToast = useCallback((message: string) => {
+    setToastMessage(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 2400);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Main high-DPI Canvas animation & resize loop
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    if (!ambientRef.current) {
+      ambientRef.current = createAmbientState();
+    }
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    let rafId = 0;
+
+    const resizeCanvas = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      canvas.width = Math.max(1, Math.floor(width * dpr));
+      canvas.height = Math.max(1, Math.floor(height * dpr));
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // Reserve bottom space for the slim decoration bar on portrait & desktop
+      const bottomReserve = height < 660 ? 74 : 84;
+      const topReserve = 14;
+      transformRef.current = computeStageTransform(width, height, bottomReserve, topReserve);
+    };
+
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+    window.addEventListener('orientationchange', resizeCanvas);
+
+    const frame = () => {
+      const now = performance.now();
+      const ambient = ambientRef.current!;
+      stepAmbient(ambient, sceneRef.current, now, prefersReducedMotion);
+      renderChristmasScene(ctx, sceneRef.current, ambient, transformRef.current, now);
+      rafId = window.requestAnimationFrame(frame);
+    };
+
+    rafId = window.requestAnimationFrame(frame);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', resizeCanvas);
+      window.removeEventListener('orientationchange', resizeCanvas);
+    };
+  }, []);
+
+  const handleOpenGreetingCard = useCallback(() => {
+    soundEngine.unlockAndStartMusic();
+    setStarted(true);
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    const nextMuted = !muted;
+    setMuted(nextMuted);
+    soundEngine.setMuted(nextMuted);
+  }, [muted]);
+
+  const handleCycleGarland = useCallback(() => {
+    const now = performance.now();
+    const prevStyle = sceneRef.current.garlandStyle;
+    const nextStyle = ((prevStyle + 1) % 4) as GarlandStyle;
+
+    setScene((prev) => ({
+      ...prev,
+      garlandStyle: nextStyle,
+      garlandChangedAt: now,
+    }));
+    setUndoStack((prev) => [...prev, { type: 'garland', previousStyle: prevStyle }]);
+    soundEngine.playGarlandCycle(nextStyle > 0);
+
+    if (nextStyle > 0 && ambientRef.current) {
+      spawnSparkles(ambientRef.current, 200, 315, 10, now, '#ffe9a8');
+    }
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((prevStack) => {
+      if (prevStack.length === 0) return prevStack;
+      const last = prevStack[prevStack.length - 1];
+      const nextStack = prevStack.slice(0, -1);
+
+      if (last.type === 'ornament') {
+        setScene((prev) => ({
+          ...prev,
+          ornaments: prev.ornaments.filter((o) => o.id !== last.id),
+        }));
+      } else if (last.type === 'gift') {
+        setScene((prev) => ({
+          ...prev,
+          gifts: prev.gifts.filter((g) => g.id !== last.id),
+        }));
+      } else if (last.type === 'garland') {
+        setScene((prev) => ({
+          ...prev,
+          garlandStyle: last.previousStyle,
+          garlandChangedAt: performance.now(),
+        }));
+      }
+
+      return nextStack;
+    });
+  }, []);
+
+  const handleConfirmReset = useCallback(() => {
+    setScene((prev) => ({
+      ...prev,
+      ornaments: [],
+      gifts: [],
+      garlandStyle: 0,
+      garlandChangedAt: performance.now(),
+    }));
+    setUndoStack([]);
+    setResetConfirmOpen(false);
+    showToast('Baumschmuck zurückgesetzt');
+  }, [showToast]);
+
+  const handleCanvasPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (!started || letterOpen || resetConfirmOpen) return;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+
+      const rect = canvas.getBoundingClientRect();
+      const { x, y } = clientToStage(e.clientX, e.clientY, rect, transformRef.current);
+      const now = performance.now();
+      const currentScene = sceneRef.current;
+
+      // 1. Priority: Special heirloom greeting gift under the tree
+      const sgHalfW = SPECIAL_GIFT.width * 0.5 + SPECIAL_GIFT.hitPadding;
+      const sgHalfH = SPECIAL_GIFT.height * 0.5 + SPECIAL_GIFT.hitPadding;
+      if (
+        Math.abs(x - SPECIAL_GIFT.x) <= sgHalfW &&
+        Math.abs(y - SPECIAL_GIFT.y) <= sgHalfH
+      ) {
+        soundEngine.playOpenLetter();
+        if (ambientRef.current) {
+          spawnSparkles(ambientRef.current, SPECIAL_GIFT.x, SPECIAL_GIFT.y - 12, 14, now, '#ffea9c');
+        }
+        setScene((prev) => ({ ...prev, greetingOpened: true }));
+        setLetterOpen(true);
+        return;
+      }
+
+      // 2. Priority: Treetop Star
+      const starDist = Math.hypot(x - STAR_POS.x, y - STAR_POS.y);
+      if (starDist <= STAR_POS.hitRadius) {
+        const nextLit = !currentScene.starLit;
+        setScene((prev) => ({
+          ...prev,
+          starLit: nextLit,
+          starChangedAt: now,
+        }));
+        soundEngine.playStarToggle(nextLit);
+        if (nextLit && ambientRef.current) {
+          spawnSparkles(ambientRef.current, STAR_POS.x, STAR_POS.y, 18, now, '#fff0b2');
+        }
+        return;
+      }
+
+      // 3. Priority: Any of the 12 Fixed Candles (generous touch radius)
+      let closestCandleIdx = -1;
+      let closestCandleDist = 26;
+      for (let i = 0; i < currentScene.candles.length; i++) {
+        const c = currentScene.candles[i];
+        const dist = Math.hypot(x - c.x, y - (c.y - 11));
+        if (dist < closestCandleDist) {
+          closestCandleDist = dist;
+          closestCandleIdx = i;
+        }
+      }
+
+      if (closestCandleIdx !== -1) {
+        const target = currentScene.candles[closestCandleIdx];
+        const nextLit = !target.lit;
+        setScene((prev) => ({
+          ...prev,
+          candles: prev.candles.map((c, idx) =>
+            idx === closestCandleIdx ? { ...c, lit: nextLit, changedAt: now } : c
+          ),
+        }));
+
+        if (nextLit) {
+          soundEngine.playCandleLight(target.freq);
+          if (ambientRef.current) {
+            spawnSparkles(ambientRef.current, target.x, target.y - 24, 9, now, '#ffe590');
+          }
+        } else {
+          soundEngine.playCandleBlowOut();
+          if (ambientRef.current) {
+            spawnCandleSmoke(ambientRef.current, target.x, target.y, now);
+          }
+        }
+        return;
+      }
+
+      // 4. Active tree ornament placement mode (bauble, nature, angel, bow)
+      if (
+        activeTool === 'bauble' ||
+        activeTool === 'nature' ||
+        activeTool === 'angel' ||
+        activeTool === 'bow'
+      ) {
+        if (!isInsideTreeSilhouette(x, y)) {
+          showToast('Tippe direkt auf den Weihnachtsbaum');
+          return;
+        }
+
+        const id = `${activeTool}-${now}-${Math.random().toString(36).slice(2, 7)}`;
+        let kind: PlacedOrnament['kind'] = activeTool === 'nature' ? 'pinecone' : activeTool;
+        let color = '#c42230';
+        let accentColor = '#f3d27a';
+        let pattern: PlacedOrnament['pattern'] = 'solid';
+        let tilt = 0;
+
+        if (activeTool === 'bauble') {
+          const paletteObj =
+            BAUBLE_PALETTES.find((p) => p.id === baublePalette) || BAUBLE_PALETTES[0];
+          const picked =
+            paletteObj.colors[Math.floor(Math.random() * paletteObj.colors.length)];
+          color = picked.main;
+          accentColor = picked.accent;
+
+          if (baublePalette === 'candy') {
+            pattern = 'swirl';
+          } else if (baublePalette === 'mix' && Math.random() < 0.3) {
+            pattern = 'swirl';
+            color = '#c81e2c';
+            accentColor = '#fffaf2';
+          } else {
+            const patterns: Array<PlacedOrnament['pattern']> = ['solid', 'solid', 'stripe', 'star', 'frost'];
+            pattern = patterns[Math.floor(Math.random() * patterns.length)];
+          }
+          soundEngine.playBaublePlace();
+        } else if (activeTool === 'nature') {
+          kind =
+            natureVariant === 'mix'
+              ? Math.random() < 0.5
+                ? 'pinecone'
+                : 'berries'
+              : natureVariant;
+          color = kind === 'berries' ? '#df1d2b' : '#6a3c24';
+          accentColor = kind === 'berries' ? '#fff4ee' : '#c6986d';
+          tilt = (Math.random() - 0.5) * 0.44;
+          soundEngine.playNaturePlace(kind === 'berries');
+        } else if (activeTool === 'angel') {
+          color = '#f8f0dc';
+          accentColor = '#e9c367';
+          soundEngine.playAngelPlace();
+        } else if (activeTool === 'bow') {
+          const bowPalette = [
+            { main: '#bd2235', accent: '#f0cb70' },
+            { main: '#9b1c2c', accent: '#f3d88b' },
+            { main: '#c98e2b', accent: '#fff0be' },
+          ];
+          const chosen = bowPalette[Math.floor(Math.random() * bowPalette.length)];
+          color = chosen.main;
+          accentColor = chosen.accent;
+          soundEngine.playBowPlace();
+        }
+
+        const newOrnament: PlacedOrnament = {
+          id,
+          kind,
+          x,
+          y,
+          color,
+          accentColor,
+          scale: 0.92 + Math.random() * 0.22,
+          placedAt: now,
+          swingDir: Math.random() < 0.5 ? -1 : 1,
+          tilt,
+          pattern,
+        };
+
+        setScene((prev) => ({
+          ...prev,
+          ornaments: [...prev.ornaments, newOrnament],
+        }));
+        setUndoStack((prev) => [...prev, { type: 'ornament', id }]);
+
+        if (ambientRef.current) {
+          spawnSparkles(ambientRef.current, x, y, 6, now, '#fff1bd');
+        }
+        return;
+      }
+
+      if (activeTool === 'gift') {
+        if (!isInGiftZone(x, y) && y < 485) {
+          showToast('Tippe in den Schnee unter dem Baum');
+          return;
+        }
+
+        const pos = clampGiftPosition(x, y);
+        const style = GIFT_STYLES[Math.floor(Math.random() * GIFT_STYLES.length)];
+        const width = 28 + Math.random() * 18;
+        const height = 24 + Math.random() * 16;
+        const id = `gift-${now}-${Math.random().toString(36).slice(2, 7)}`;
+
+        const newGift: PlacedGift = {
+          id,
+          x: pos.x,
+          y: pos.y,
+          width,
+          height,
+          boxColor: style.boxColor,
+          ribbonColor: style.ribbonColor,
+          pattern: style.pattern,
+          placedAt: now,
+        };
+
+        setScene((prev) => ({
+          ...prev,
+          gifts: [...prev.gifts, newGift],
+        }));
+        setUndoStack((prev) => [...prev, { type: 'gift', id }]);
+        soundEngine.playGiftPlace();
+
+        if (ambientRef.current) {
+          spawnSparkles(ambientRef.current, pos.x, pos.y - height * 0.4, 7, now, '#ffe8a3');
+        }
+      }
+    },
+    [started, letterOpen, resetConfirmOpen, activeTool, baublePalette, natureVariant, showToast]
+  );
+
+  const handleShareOrSave = useCallback(async () => {
+    if (isExporting || !ambientRef.current) return;
+    setIsExporting(true);
+
+    try {
+      const blob = await exportSceneToPngBlob(sceneRef.current, ambientRef.current);
+      const fileName = 'mein-weihnachtsbaum.png';
+      const file = new File([blob], fileName, { type: 'image/png' });
+
+      const nav = navigator as Navigator & {
+        canShare?: (data?: ShareData) => boolean;
+      };
+
+      if (typeof nav.share === 'function' && typeof nav.canShare === 'function') {
+        const shareData: ShareData = {
+          files: [file],
+          title: 'Mein Weihnachtsbaum',
+          text: 'Frohe Weihnachten! Schau mal, wie ich meinen Weihnachtsbaum geschmückt habe.',
+        };
+        if (nav.canShare(shareData)) {
+          try {
+            await nav.share(shareData);
+            setIsExporting(false);
+            return;
+          } catch (err) {
+            // If user canceled native share sheet, exit quietly without forcing download
+            if (err instanceof Error && err.name === 'AbortError') {
+              setIsExporting(false);
+              return;
+            }
+          }
+        }
+      }
+
+      // Automatic PNG download fallback
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+      showToast('Bild als mein-weihnachtsbaum.png gespeichert');
+    } catch {
+      showToast('Bild konnte nicht erstellt werden');
+    } finally {
+      setIsExporting(false);
+    }
+  }, [isExporting, showToast]);
+
+  const hasDecorations =
+    scene.ornaments.length > 0 || scene.gifts.length > 0 || scene.garlandStyle > 0;
+
+  return (
+    <main className="relative h-dvh w-full overflow-hidden bg-[#040a1a]">
+      {/* Full-viewport interactive HTML5 Canvas */}
+      <canvas
+        ref={canvasRef}
+        onPointerDown={handleCanvasPointerDown}
+        aria-label="Interaktiver Weihnachtsbaum in einer Winterlandschaft"
+        className="block h-full w-full touch-none cursor-pointer"
+      />
+
+      {/* Top-left floating action controls (Undo & Reset, symmetrically matching top-right) */}
+      {started && (
+        <div className="pointer-events-none fixed top-0 left-0 z-30 flex items-center gap-2.5 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pl-[max(0.75rem,env(safe-area-inset-left))]">
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={undoStack.length === 0}
+            aria-label="Rückgängig"
+            title="Rückgängig"
+            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#0a172e]/78 border border-[#e7ca80]/28 text-[#f7ecd5] shadow-md backdrop-blur-md transition-all duration-150 hover:bg-[#13264a]/88 active:scale-95 disabled:opacity-35 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
+          >
+            <RotateCcw className="h-[19px] w-[19px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setResetConfirmOpen(true)}
+            disabled={!hasDecorations}
+            aria-label="Schmuck zurücksetzen"
+            title="Schmuck zurücksetzen"
+            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#0a172e]/78 border border-[#e7ca80]/28 text-[#f7ecd5] shadow-md backdrop-blur-md transition-all duration-150 hover:bg-[#13264a]/88 active:scale-95 disabled:opacity-35 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
+          >
+            <Trash2 className="h-[19px] w-[19px]" />
+          </button>
+        </div>
+      )}
+
+      {/* Top-right floating action controls (Share/Camera & Speaker Mute) */}
+      {started && (
+        <div className="pointer-events-none fixed top-0 right-0 z-30 flex items-center gap-2.5 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))]">
+          <button
+            type="button"
+            onClick={handleShareOrSave}
+            disabled={isExporting}
+            aria-label="Bild speichern oder teilen"
+            title="Bild speichern oder teilen"
+            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#0a172e]/78 border border-[#e7ca80]/28 text-[#f7ecd5] shadow-md backdrop-blur-md transition-transform duration-150 hover:bg-[#13264a]/88 active:scale-95 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
+          >
+            {isExporting ? (
+              <Check className="h-5 w-5 text-[#f2d27d]" />
+            ) : (
+              <Camera className="h-5 w-5" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleMute}
+            aria-label={muted ? 'Ton einschalten' : 'Ton stummschalten'}
+            title={muted ? 'Ton einschalten' : 'Ton stummschalten'}
+            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#0a172e]/78 border border-[#e7ca80]/28 text-[#f7ecd5] shadow-md backdrop-blur-md transition-transform duration-150 hover:bg-[#13264a]/88 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
+          >
+            {muted ? <VolumeX className="h-5 w-5 text-[#c8d3e6]" /> : <Volume2 className="h-5 w-5" />}
+          </button>
+        </div>
+      )}
+
+      {/* Brief subtle feedback toast (never blocks the tree) */}
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed left-1/2 top-[max(4.4rem,calc(env(safe-area-inset-top)+3.6rem))] z-40 -translate-x-1/2 rounded-xl bg-[#0b1830]/90 border border-[#e7ca80]/30 px-4 py-2 text-[13px] font-medium text-[#f8f0df] shadow-lg backdrop-blur-md whitespace-nowrap"
+        >
+          {toastMessage}
+        </div>
+      )}
+
+      {/* Slim Bottom Decoration Toolbar */}
+      {started && (
+        <DecorationBar
+          activeTool={activeTool}
+          baublePalette={baublePalette}
+          natureVariant={natureVariant}
+          garlandStyle={scene.garlandStyle}
+          onSelectTool={setActiveTool}
+          onSelectBaublePalette={setBaublePalette}
+          onSelectNatureVariant={setNatureVariant}
+          onCycleGarland={handleCycleGarland}
+        />
+      )}
+
+      {/* Start Screen Welcome Card */}
+      {!started && <WelcomeOverlay onOpen={handleOpenGreetingCard} />}
+
+      {/* Personal Christmas Greeting Letter Overlay */}
+      <GreetingLetterModal open={letterOpen} onClose={() => setLetterOpen(false)} />
+
+      {/* Gentle inline Reset Confirmation Dialog */}
+      {resetConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-[#050c1b]/60 backdrop-blur-[3px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reset-dialog-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setResetConfirmOpen(false);
+          }}
+        >
+          <div className="animate-gentle-fade-up w-full max-w-[320px] rounded-2xl bg-[#0e1e3a]/95 border border-[#e7ca80]/28 p-6 text-center text-[#f7f1e3] shadow-2xl backdrop-blur-md">
+            <h2 id="reset-dialog-title" className="font-storybook text-[1.55rem] font-semibold mb-2">
+              Schmuck zurücksetzen?
+            </h2>
+            <p className="text-[14px] text-[#cfd9eb]/85 mb-6 leading-relaxed">
+              Kugeln, Zapfen, Beeren, Engel, Schleifen, Girlanden und Geschenke werden vom Baum
+              entfernt.
+            </p>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setResetConfirmOpen(false)}
+                className="flex-1 min-h-[44px] rounded-xl border border-[#e7ca80]/25 bg-white/6 px-4 py-2 text-[14px] font-medium text-[#e6edf9] transition-colors hover:bg-white/12 cursor-pointer whitespace-nowrap"
+              >
+                Abbrechen
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmReset}
+                className="flex-1 min-h-[44px] rounded-xl bg-[#b82839] px-4 py-2 text-[14px] font-medium text-[#fff8f0] transition-colors hover:bg-[#cf3042] cursor-pointer whitespace-nowrap"
+              >
+                Zurücksetzen
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
