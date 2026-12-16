@@ -17,6 +17,10 @@ import {
   spawnSparkles,
   StageTransform,
   stepAmbient,
+  triggerAngelVeil,
+  triggerMeteorShower,
+  triggerSleighFlyby,
+  tryCatchShootingStarAtPoint,
 } from './scene/christmasRenderer';
 import { ParallaxController } from './scene/parallaxController';
 import { resolveTreeDecorationPoint } from './scene/realisticTreeCache';
@@ -39,6 +43,13 @@ import {
   SceneState,
   UndoEntry,
 } from './types';
+
+const SHOOTING_STAR_WISHES = [
+  'Sternschnuppe gefangen – wünsch dir etwas!',
+  'Ein Weihnachtswunsch leuchtet am Himmel',
+  'Sternenzauber legt sich über den Baum',
+  'Möge dein Wunsch in Erfüllung gehen',
+];
 
 function createInitialScene(): SceneState {
   return {
@@ -76,9 +87,17 @@ export default function App() {
   const [scene, setScene] = useState<SceneState>(createInitialScene);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
 
-  // Mirror latest scene into a ref for zero-overhead 60fps Canvas loop
+  // Mirror latest scene & started state into refs for zero-overhead 60fps Canvas loop
   const sceneRef = useRef<SceneState>(scene);
   sceneRef.current = scene;
+  const startedRef = useRef<boolean>(started);
+  startedRef.current = started;
+
+  // Track festive discovery secrets so each unfolds cleanly at the right moment
+  const allLightsSecretRef = useRef(false);
+  const angelChoirSecretRef = useRef(false);
+  const sleighSecretRef = useRef(false);
+  const wishIndexRef = useRef(0);
 
   const toastTimerRef = useRef<number | null>(null);
   const showToast = useCallback((message: string) => {
@@ -102,11 +121,74 @@ export default function App() {
     };
   }, []);
 
-  // Main high-DPI Canvas animation & resize loop
+  // Watch scene state for the 3 festive discovery secrets (all lights, 3 angels, full tree)
+  useEffect(() => {
+    if (!started || !ambientRef.current) return;
+    const now = performance.now();
+
+    // 1. All 12 candles + treetop star lit -> festive meteor shower + aurora glow
+    const litCount = scene.candles.reduce((acc, c) => acc + (c.lit ? 1 : 0), 0);
+    const allLit = scene.starLit && litCount === scene.candles.length;
+    let finaleTimer: number | null = null;
+    if (allLit && !allLightsSecretRef.current) {
+      allLightsSecretRef.current = true;
+      triggerMeteorShower(ambientRef.current.magic, now);
+      spawnSparkles(ambientRef.current, STAR_POS.x, STAR_POS.y, 20, now, '#fff4bf');
+      finaleTimer = window.setTimeout(() => {
+        soundEngine.playAllLightsFinale();
+      }, 180);
+      showToast('Heiligabend-Glanz – alle Lichter erstrahlen!');
+    } else if (litCount < scene.candles.length - 1) {
+      allLightsSecretRef.current = false;
+    }
+
+    // 2. Three or more angels on the tree -> golden crown halo veil (grand choir plays on placement)
+    const angelCount = scene.ornaments.reduce((acc, o) => acc + (o.kind === 'angel' ? 1 : 0), 0);
+    if (angelCount >= 3 && !angelChoirSecretRef.current) {
+      angelChoirSecretRef.current = true;
+      triggerAngelVeil(ambientRef.current.magic, now);
+      showToast('Ein himmlischer Engelschor erklingt!');
+    } else if (angelCount < 3) {
+      angelChoirSecretRef.current = false;
+    }
+
+    // 3. Fully decorated tree across all 6 categories -> Santa's sleigh glides past the moon
+    const hasBauble = scene.ornaments.some((o) => o.kind === 'bauble');
+    const hasNature = scene.ornaments.some(
+      (o) =>
+        o.kind === 'pinecone' ||
+        o.kind === 'berries' ||
+        o.kind === 'apple' ||
+        o.kind === 'acorn'
+    );
+    const hasBow = scene.ornaments.some((o) => o.kind === 'bow');
+    const isFullyDecorated =
+      hasBauble &&
+      hasNature &&
+      angelCount >= 1 &&
+      hasBow &&
+      scene.garlandStyle > 0 &&
+      scene.gifts.length > 0;
+
+    if (isFullyDecorated && !sleighSecretRef.current) {
+      sleighSecretRef.current = true;
+      triggerSleighFlyby(ambientRef.current.magic, now);
+      soundEngine.playSleighFlyby();
+      showToast('Schau zum Mond – der Weihnachtsschlitten fliegt vorbei!');
+    }
+
+    return () => {
+      if (finaleTimer !== null) {
+        window.clearTimeout(finaleTimer);
+      }
+    };
+  }, [scene, started, showToast]);
+
+  // Main Canvas animation & resize loop (DPR-capped, frame-paced, and paused in background tabs)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
 
     if (!ambientRef.current) {
@@ -122,10 +204,13 @@ export default function App() {
     parallaxController.start();
     parallaxRef.current = parallaxController;
 
+    const MIN_FRAME_MS = prefersReducedMotion ? 100 : 30;
     let rafId = 0;
+    let lastRenderTime = 0;
+    let needsImmediateRender = true;
 
     const resizeCanvas = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const width = window.innerWidth;
       const height = window.innerHeight;
       canvas.width = Math.max(1, Math.floor(width * dpr));
@@ -138,6 +223,7 @@ export default function App() {
       const bottomReserve = height < 660 ? 74 : 84;
       const topReserve = 14;
       transformRef.current = computeStageTransform(width, height, bottomReserve, topReserve);
+      needsImmediateRender = true;
     };
 
     resizeCanvas();
@@ -145,20 +231,56 @@ export default function App() {
     window.addEventListener('orientationchange', resizeCanvas);
 
     const frame = () => {
+      if (document.hidden) {
+        rafId = 0;
+        return;
+      }
+
       const now = performance.now();
+      if (!needsImmediateRender && now - lastRenderTime < MIN_FRAME_MS) {
+        rafId = window.requestAnimationFrame(frame);
+        return;
+      }
+
+      needsImmediateRender = false;
+      lastRenderTime = now;
+
       const ambient = ambientRef.current!;
       const targetParallax = parallaxController.getTarget();
       ambient.parallax.targetX = targetParallax.x;
       ambient.parallax.targetY = targetParallax.y;
-      stepAmbient(ambient, sceneRef.current, now, prefersReducedMotion);
+      stepAmbient(ambient, sceneRef.current, now, prefersReducedMotion, startedRef.current);
       renderChristmasScene(ctx, sceneRef.current, ambient, transformRef.current, now);
       rafId = window.requestAnimationFrame(frame);
     };
 
-    rafId = window.requestAnimationFrame(frame);
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (rafId !== 0) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (rafId === 0) {
+        const now = performance.now();
+        if (ambientRef.current) {
+          ambientRef.current.lastFrameTime = now;
+        }
+        lastRenderTime = 0;
+        needsImmediateRender = true;
+        rafId = window.requestAnimationFrame(frame);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    if (!document.hidden) {
+      rafId = window.requestAnimationFrame(frame);
+    }
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+      }
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', resizeCanvas);
       window.removeEventListener('orientationchange', resizeCanvas);
       parallaxController.dispose();
@@ -232,16 +354,27 @@ export default function App() {
   }, []);
 
   const handleConfirmReset = useCallback(() => {
+    const now = performance.now();
     setScene((prev) => ({
       ...prev,
+      candles: prev.candles.map((c) => (c.lit ? { ...c, lit: false, changedAt: now } : c)),
+      starLit: false,
+      starChangedAt: prev.starLit ? now : prev.starChangedAt,
       ornaments: [],
       gifts: [],
       garlandStyle: 0,
-      garlandChangedAt: performance.now(),
+      garlandChangedAt: now,
+      heavySnow: false,
     }));
     setUndoStack([]);
+    allLightsSecretRef.current = false;
+    angelChoirSecretRef.current = false;
+    sleighSecretRef.current = false;
+    if (ambientRef.current) {
+      ambientRef.current.magic.auroraSurgeUntil = 0;
+    }
     setResetConfirmOpen(false);
-    showToast('Baumschmuck zurückgesetzt');
+    showToast('Weihnachtsbaum zurückgesetzt');
   }, [showToast]);
 
   const handleCanvasPointerDown = useCallback(
@@ -263,7 +396,25 @@ export default function App() {
       const now = performance.now();
       const currentScene = sceneRef.current;
 
-      // 0. Priority: Crescent Moon Snowfall Toggle (works even while a decoration tool is active)
+      // 0a. Priority: Catch a golden shooting star gliding across the night sky
+      if (ambientRef.current) {
+        const caughtStar = tryCatchShootingStarAtPoint(
+          ambientRef.current,
+          localX,
+          localY,
+          transformRef.current,
+          now
+        );
+        if (caughtStar) {
+          soundEngine.playShootingStarWish();
+          const wish = SHOOTING_STAR_WISHES[wishIndexRef.current % SHOOTING_STAR_WISHES.length];
+          wishIndexRef.current += 1;
+          showToast(wish);
+          return;
+        }
+      }
+
+      // 0b. Priority: Crescent Moon Snowfall Toggle (works even while a decoration tool is active)
       const moon = getMoonScreenMetrics(transformRef.current, ambientRef.current?.parallax);
       if (Math.hypot(localX - moon.x, localY - moon.y) <= moon.hitRadius) {
         const nextHeavySnow = !currentScene.heavySnow;
@@ -425,7 +576,15 @@ export default function App() {
         } else if (activeTool === 'angel') {
           color = '#f8f0dc';
           accentColor = '#e9c367';
-          soundEngine.playAngelPlace();
+          const existingAngels = currentScene.ornaments.reduce(
+            (acc, o) => acc + (o.kind === 'angel' ? 1 : 0),
+            0
+          );
+          if (existingAngels === 2 && !angelChoirSecretRef.current) {
+            soundEngine.playGrandAngelChoir();
+          } else {
+            soundEngine.playAngelPlace();
+          }
         } else if (activeTool === 'bow') {
           const bowPalette = [
             { main: '#bd2235', accent: '#f0cb70' },
@@ -555,8 +714,13 @@ export default function App() {
     }
   }, [isExporting, showToast]);
 
-  const hasDecorations =
-    scene.ornaments.length > 0 || scene.gifts.length > 0 || scene.garlandStyle > 0;
+  const hasResettableState =
+    scene.ornaments.length > 0 ||
+    scene.gifts.length > 0 ||
+    scene.garlandStyle > 0 ||
+    scene.starLit ||
+    scene.heavySnow ||
+    scene.candles.some((c) => c.lit);
 
   return (
     <main className="relative h-dvh w-full overflow-hidden bg-[#040a1a]">
@@ -585,9 +749,9 @@ export default function App() {
           <button
             type="button"
             onClick={() => setResetConfirmOpen(true)}
-            disabled={!hasDecorations}
-            aria-label="Schmuck zurücksetzen"
-            title="Schmuck zurücksetzen"
+            disabled={!hasResettableState}
+            aria-label="Alles zurücksetzen"
+            title="Alles zurücksetzen"
             className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#0a172e]/78 border border-[#e7ca80]/28 text-[#f7ecd5] shadow-md backdrop-blur-md transition-all duration-150 hover:bg-[#13264a]/88 active:scale-95 disabled:opacity-35 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
           >
             <Trash2 className="h-[19px] w-[19px]" />
@@ -703,11 +867,10 @@ export default function App() {
         >
           <div className="animate-gentle-fade-up w-full max-w-[320px] rounded-2xl bg-[#0e1e3a]/95 border border-[#e7ca80]/28 p-6 text-center text-[#f7f1e3] shadow-2xl backdrop-blur-md">
             <h2 id="reset-dialog-title" className="font-storybook text-[1.55rem] font-semibold mb-2">
-              Schmuck zurücksetzen?
+              Alles zurücksetzen?
             </h2>
             <p className="text-[14px] text-[#cfd9eb]/85 mb-6 leading-relaxed">
-              Kugeln, Naturschmuck, Engel, Schleifen, Girlanden und Geschenke werden vom Baum
-              entfernt.
+              Schmuck, Geschenke, Kerzen, der Stern und verstärkter Schneefall werden zurückgesetzt.
             </p>
             <div className="flex items-center gap-3">
               <button

@@ -139,8 +139,8 @@ export function createFluffySnow(): FluffySnowFlake[] {
   const rand = mulberry32(991225);
   const flakes: FluffySnowFlake[] = [];
 
-  const baseCount = 118;
-  const extraCount = 190;
+  const baseCount = 84;
+  const extraCount = 126;
   const totalCount = baseCount + extraCount;
 
   for (let i = 0; i < totalCount; i++) {
@@ -148,14 +148,14 @@ export function createFluffySnow(): FluffySnowFlake[] {
     const localIdx = isExtra ? i - baseCount : i;
     const layer = (
       isExtra
-        ? localIdx < 78
+        ? localIdx < 50
           ? 0
-          : localIdx < 146
+          : localIdx < 96
             ? 1
             : 2
-        : i < 48
+        : i < 34
           ? 0
-          : i < 92
+          : i < 66
             ? 1
             : 2
     ) as 0 | 1 | 2;
@@ -700,8 +700,204 @@ function drawLayeredBlueSnowBands(
   ctx.restore();
 }
 
+interface MoonSpriteCache {
+  corona: HTMLCanvasElement;
+  innerBloom: HTMLCanvasElement;
+  crescent: HTMLCanvasElement;
+}
+
+interface StarSpriteCache {
+  flare6: HTMLCanvasElement;
+  flare8: HTMLCanvasElement;
+  fivePoint: HTMLCanvasElement[];
+}
+
+let cachedMoonSprites: MoonSpriteCache | null = null;
+let cachedStarSprites: StarSpriteCache | null = null;
+
+function getMoonSprites(): MoonSpriteCache {
+  if (cachedMoonSprites) return cachedMoonSprites;
+
+  // 1. Wide icy-azure lunar corona sprite (reused via cheap drawImage instead of per-frame gradients)
+  const corona = document.createElement('canvas');
+  corona.width = 128;
+  corona.height = 128;
+  const cCtx = corona.getContext('2d');
+  if (cCtx) {
+    const g = cCtx.createRadialGradient(64, 64, 2, 64, 64, 64);
+    g.addColorStop(0, 'rgba(205, 246, 255, 0.92)');
+    g.addColorStop(0.28, 'rgba(116, 214, 255, 0.56)');
+    g.addColorStop(0.62, 'rgba(60, 148, 236, 0.22)');
+    g.addColorStop(1, 'rgba(30, 90, 180, 0)');
+    cCtx.fillStyle = g;
+    cCtx.fillRect(0, 0, 128, 128);
+  }
+
+  // 2. Intense silver-cyan inner bloom sprite
+  const innerBloom = document.createElement('canvas');
+  innerBloom.width = 128;
+  innerBloom.height = 128;
+  const bCtx = innerBloom.getContext('2d');
+  if (bCtx) {
+    const g = bCtx.createRadialGradient(64, 64, 2, 64, 64, 64);
+    g.addColorStop(0, 'rgba(245, 253, 255, 0.96)');
+    g.addColorStop(0.45, 'rgba(148, 232, 255, 0.58)');
+    g.addColorStop(1, 'rgba(110, 205, 255, 0)');
+    bCtx.fillStyle = g;
+    bCtx.fillRect(0, 0, 128, 128);
+  }
+
+  // 3. Pre-baked crisp crescent moon with soft icy rim glow (eliminates expensive per-frame shadowBlur!)
+  const crescent = document.createElement('canvas');
+  crescent.width = 160;
+  crescent.height = 160;
+  const mCtx = crescent.getContext('2d');
+  if (mCtx) {
+    const r = 42;
+    mCtx.save();
+    mCtx.translate(80, 80);
+    mCtx.rotate(-0.18);
+
+    const traceCrescent = () => {
+      mCtx.beginPath();
+      mCtx.arc(0, 0, r, 0.24 * Math.PI, 1.76 * Math.PI, false);
+      mCtx.arc(r * 0.36, -r * 0.04, r * 0.92, 1.67 * Math.PI, 0.33 * Math.PI, true);
+      mCtx.closePath();
+    };
+
+    // Bake the icy outer glow ONCE into the offscreen sprite
+    mCtx.save();
+    mCtx.shadowColor = 'rgba(145, 236, 255, 0.9)';
+    mCtx.shadowBlur = 22;
+    traceCrescent();
+    const rimGrad = mCtx.createLinearGradient(-r, -r, r * 0.5, r);
+    rimGrad.addColorStop(0, '#a8efff');
+    rimGrad.addColorStop(0.5, '#ffffff');
+    rimGrad.addColorStop(1, '#84e3ff');
+    mCtx.fillStyle = rimGrad;
+    mCtx.fill();
+    mCtx.restore();
+
+    // Crisp luminous white inner core
+    mCtx.save();
+    traceCrescent();
+    mCtx.clip();
+    mCtx.beginPath();
+    mCtx.arc(r * 0.07, 0, r * 0.95, 0.26 * Math.PI, 1.74 * Math.PI, false);
+    mCtx.arc(r * 0.38, -r * 0.04, r * 0.89, 1.65 * Math.PI, 0.35 * Math.PI, true);
+    mCtx.closePath();
+    mCtx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+    mCtx.fill();
+    mCtx.restore();
+
+    // Delicate outer moonlight highlight rim
+    mCtx.strokeStyle = 'rgba(235, 252, 255, 0.72)';
+    mCtx.lineWidth = 2.4;
+    mCtx.beginPath();
+    mCtx.arc(0, 0, r * 0.98, 0.32 * Math.PI, 1.68 * Math.PI, false);
+    mCtx.stroke();
+
+    mCtx.restore();
+  }
+
+  cachedMoonSprites = { corona, innerBloom, crescent };
+  return cachedMoonSprites;
+}
+
+function createFlareSprite(rays: number): HTMLCanvasElement {
+  const size = 128;
+  const center = size * 0.5;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  ctx.save();
+  ctx.translate(center, center);
+
+  // Soft starlight bloom core
+  const bloom = ctx.createRadialGradient(0, 0, 1, 0, 0, 20);
+  bloom.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+  bloom.addColorStop(0.35, 'rgba(204, 236, 255, 0.48)');
+  bloom.addColorStop(1, 'rgba(120, 195, 255, 0)');
+  ctx.fillStyle = bloom;
+  ctx.beginPath();
+  ctx.arc(0, 0, 20, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Slender radiant light rays baked once into the sprite
+  for (let r = 0; r < rays; r++) {
+    const ang = (Math.PI * 2 * r) / rays;
+    const isPrimary = r % 2 === 0;
+    const len = isPrimary ? 58 : 32;
+    const ex = Math.cos(ang) * len;
+    const ey = Math.sin(ang) * len;
+    const rayGrad = ctx.createLinearGradient(0, 0, ex, ey);
+    rayGrad.addColorStop(0, isPrimary ? 'rgba(255, 255, 255, 0.94)' : 'rgba(255, 255, 255, 0.68)');
+    rayGrad.addColorStop(0.32, 'rgba(210, 238, 255, 0.36)');
+    rayGrad.addColorStop(1, 'rgba(180, 224, 255, 0)');
+
+    ctx.strokeStyle = rayGrad;
+    ctx.lineWidth = isPrimary ? 1.8 : 1.1;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+  }
+
+  // Pinpoint white diamond core
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(0, 0, 2.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  return canvas;
+}
+
+function getStarSprites(): StarSpriteCache {
+  if (cachedStarSprites) return cachedStarSprites;
+
+  const fivePoint: HTMLCanvasElement[] = [0, 0.42, 0.84].map((rot) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 24;
+    canvas.height = 24;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.save();
+      ctx.translate(12, 12);
+      ctx.rotate(rot);
+      ctx.fillStyle = '#f2f9ff';
+      const outerR = 10;
+      const innerR = outerR * 0.42;
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const rad = i % 2 === 0 ? outerR : innerR;
+        const ang = -Math.PI / 2 + (i * Math.PI) / 5;
+        const px = Math.cos(ang) * rad;
+        const py = Math.sin(ang) * rad;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    return canvas;
+  });
+
+  cachedStarSprites = {
+    flare6: createFlareSprite(6),
+    flare8: createFlareSprite(8),
+    fivePoint,
+  };
+  return cachedStarSprites;
+}
+
 /**
- * Draws the slender, glowing icy-cyan/silver crescent moon in the style of the reference image
+ * Draws the slender, glowing icy-cyan/silver crescent moon using pre-baked sprites
+ * (eliminates per-frame shadowBlur, clipping, and radial gradient allocations).
  */
 export function drawPainterlyCrescentMoon(
   ctx: CanvasRenderingContext2D,
@@ -711,57 +907,43 @@ export function drawPainterlyCrescentMoon(
   t: number,
   flashBoost = 0
 ): void {
+  const sprites = getMoonSprites();
   // Smooth, slow organic breathing pulse (0..1) + optional brief ice-blue touch flash
   const rawWave = 0.5 + 0.5 * Math.sin(t * 0.5);
   const basePulse = rawWave * rawWave * (3 - 2 * rawWave);
   const flash = Math.max(0, Math.min(1, flashBoost));
   const pulse = Math.min(1.65, basePulse + flash * 0.95);
-  const subtleShimmer = 0.5 + 0.5 * Math.sin(t * 0.93 + 0.8);
 
   ctx.save();
 
-  // 1. Wide pulsing icy-azure lunar corona
+  // 1 & 2. Pulsing icy-azure outer corona + inner bloom (2 cheap GPU sprite blits)
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
+
   const outerHaloR = Math.max(6, radius * (3.6 + pulse * 2.25 + flash * 1.1));
-  const halo = ctx.createRadialGradient(
-    x - radius * 0.22,
-    y,
-    radius * 0.12,
-    x - radius * 0.08,
-    y,
-    outerHaloR
+  ctx.globalAlpha = Math.min(0.92, 0.28 + pulse * 0.36 + flash * 0.2);
+  ctx.drawImage(
+    sprites.corona,
+    x - radius * 0.08 - outerHaloR,
+    y - outerHaloR,
+    outerHaloR * 2,
+    outerHaloR * 2
   );
-  halo.addColorStop(0, `rgba(205, 246, 255, ${Math.min(0.92, 0.24 + pulse * 0.34).toFixed(3)})`);
-  halo.addColorStop(0.28, `rgba(116, 214, 255, ${Math.min(0.75, 0.12 + pulse * 0.22 + flash * 0.16).toFixed(3)})`);
-  halo.addColorStop(0.62, `rgba(60, 148, 236, ${Math.min(0.42, 0.04 + pulse * 0.09 + flash * 0.12).toFixed(3)})`);
-  halo.addColorStop(1, 'rgba(30, 90, 180, 0)');
-  ctx.fillStyle = halo;
-  ctx.beginPath();
-  ctx.arc(x - radius * 0.08, y, outerHaloR, 0, Math.PI * 2);
-  ctx.fill();
 
-  // 2. Intense inner silver-cyan pulse bloom hugging the crescent
   const innerHaloR = Math.max(4, radius * (1.55 + pulse * 0.95 + flash * 0.55));
-  const innerHalo = ctx.createRadialGradient(
-    x - radius * 0.32,
-    y,
-    radius * 0.08,
-    x - radius * 0.22,
-    y,
-    innerHaloR
+  ctx.globalAlpha = Math.min(0.98, 0.36 + pulse * 0.44 + flash * 0.22);
+  ctx.drawImage(
+    sprites.innerBloom,
+    x - radius * 0.22 - innerHaloR,
+    y - innerHaloR,
+    innerHaloR * 2,
+    innerHaloR * 2
   );
-  innerHalo.addColorStop(0, `rgba(245, 253, 255, ${Math.min(0.98, 0.34 + pulse * 0.44).toFixed(3)})`);
-  innerHalo.addColorStop(0.45, `rgba(148, 232, 255, ${Math.min(0.84, 0.18 + pulse * 0.28 + flash * 0.18).toFixed(3)})`);
-  innerHalo.addColorStop(1, 'rgba(110, 205, 255, 0)');
-  ctx.fillStyle = innerHalo;
-  ctx.beginPath();
-  ctx.arc(x - radius * 0.22, y, innerHaloR, 0, Math.PI * 2);
-  ctx.fill();
 
-  // 2b. Brief crystalline ice-blue ripple ring expanding softly on moon tap
+  // Brief crystalline ice-blue ripple ring expanding softly on moon tap
   if (flash > 0.01) {
     const ringR = radius * (1.25 + (1 - flash) * 2.1);
+    ctx.globalAlpha = 1;
     ctx.strokeStyle = `rgba(186, 245, 255, ${(flash * 0.52).toFixed(3)})`;
     ctx.lineWidth = Math.max(1.2, radius * 0.085 * flash);
     ctx.beginPath();
@@ -770,57 +952,16 @@ export function drawPainterlyCrescentMoon(
   }
   ctx.restore();
 
-  // Build slender crescent path (rotated subtly like the uploaded illustration)
-  ctx.translate(x, y);
-  ctx.rotate(-0.18);
-
-  const traceCrescent = () => {
-    ctx.beginPath();
-    ctx.arc(0, 0, radius, 0.24 * Math.PI, 1.76 * Math.PI, false);
-    ctx.arc(radius * 0.36, -radius * 0.04, radius * 0.92, 1.67 * Math.PI, 0.33 * Math.PI, true);
-    ctx.closePath();
-  };
-
-  // 3. Soft pulsing icy-blue outer rim bloom
-  ctx.save();
-  ctx.shadowColor = `rgba(145, 236, 255, ${(0.72 + pulse * 0.28).toFixed(3)})`;
-  ctx.shadowBlur = Math.max(8, radius * (0.48 + pulse * 0.92));
-  traceCrescent();
-  const rimGrad = ctx.createLinearGradient(-radius, -radius, radius * 0.5, radius);
-  rimGrad.addColorStop(0, '#a8efff');
-  rimGrad.addColorStop(0.5, '#ffffff');
-  rimGrad.addColorStop(1, '#84e3ff');
-  ctx.fillStyle = rimGrad;
-  ctx.fill();
-  ctx.restore();
-
-  // 4. Crisp luminous white inner crescent core with subtle brightening pulse
-  ctx.save();
-  traceCrescent();
-  ctx.clip();
-  ctx.beginPath();
-  ctx.arc(radius * 0.07, 0, radius * 0.95, 0.26 * Math.PI, 1.74 * Math.PI, false);
-  ctx.arc(radius * 0.38, -radius * 0.04, radius * 0.89, 1.65 * Math.PI, 0.35 * Math.PI, true);
-  ctx.closePath();
-  ctx.fillStyle = `rgba(255, 255, 255, ${(0.88 + pulse * 0.12).toFixed(3)})`;
-  ctx.fill();
-  ctx.restore();
-
-  // 5. Delicate outer moonlight highlight rim pulsing gently along the sunlit edge
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-  ctx.strokeStyle = `rgba(235, 252, 255, ${(0.28 + pulse * 0.48 + subtleShimmer * 0.1).toFixed(3)})`;
-  ctx.lineWidth = Math.max(1, radius * 0.065);
-  ctx.beginPath();
-  ctx.arc(0, 0, radius * 0.98, 0.32 * Math.PI, 1.68 * Math.PI, false);
-  ctx.stroke();
-  ctx.restore();
+  // 3. Cached crisp crescent moon (sprite baked at r = 42 inside 160x160)
+  const drawSize = (160 / 42) * radius;
+  ctx.globalAlpha = Math.min(1, 0.92 + pulse * 0.08);
+  ctx.drawImage(sprites.crescent, x - drawSize * 0.5, y - drawSize * 0.5, drawSize, drawSize);
 
   ctx.restore();
 }
 
 /**
- * Renders both signature star types from the uploaded artwork:
+ * Renders both signature star types using pre-baked sprites (zero per-frame gradients or path builds):
  * - Crisp tiny white 5-point stars across sky and snow ribbons
  * - Radiant 6- & 8-ray diamond star flares with long slender glowing beams
  */
@@ -837,10 +978,14 @@ export function drawPainterlyStars(
   snowShiftY = 0,
   filter: 'all' | 'sky' | 'snow' = 'all'
 ): void {
+  const sprites = getStarSprites();
   const starScale = Math.max(0.75, Math.min(1.5, scale));
-  ctx.save();
 
-  for (const s of stars) {
+  // Pass 1: Tiny 5-point storybook stars (batched without save/restore per star)
+  ctx.save();
+  for (let i = 0; i < stars.length; i++) {
+    const s = stars[i];
+    if (s.kind === 'flare') continue;
     const isSnowSparkle = s.kind === 'snowSparkle';
     if (filter === 'sky' && isSnowSparkle) continue;
     if (filter === 'snow' && !isSnowSparkle) continue;
@@ -848,98 +993,40 @@ export function drawPainterlyStars(
     const sx = s.rx * width + (isSnowSparkle ? snowShiftX : skyShiftX);
     const sy = s.ry * height + (isSnowSparkle ? snowShiftY : skyShiftY);
     const twinkle = 0.52 + 0.48 * Math.sin(t * s.twinkleSpeed + s.phase);
+    const alpha = isSnowSparkle ? 0.25 + twinkle * 0.55 : 0.34 + twinkle * 0.62;
+    const drawSize = Math.max(2.6, s.size * starScale * 2.25);
 
-    if (s.kind === 'flare') {
-      const beamLen = (24 + s.size * 18) * starScale * (0.82 + twinkle * 0.32);
-      const alpha = 0.52 + twinkle * 0.48;
-
-      ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      ctx.translate(sx, sy);
-
-      // Soft starlight bloom core
-      const bloomR = Math.max(3, (7 + s.size * 4.5) * starScale);
-      const bloom = ctx.createRadialGradient(0, 0, 0.4, 0, 0, bloomR);
-      bloom.addColorStop(0, `rgba(255, 255, 255, ${alpha.toFixed(3)})`);
-      bloom.addColorStop(0.35, `rgba(204, 236, 255, ${(alpha * 0.45).toFixed(3)})`);
-      bloom.addColorStop(1, 'rgba(120, 195, 255, 0)');
-      ctx.fillStyle = bloom;
-      ctx.beginPath();
-      ctx.arc(0, 0, bloomR, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Long slender radiant light rays
-      for (let r = 0; r < s.rays; r++) {
-        const ang = s.rotation + (Math.PI * 2 * r) / s.rays;
-        const isPrimary = r % 2 === 0;
-        const len = beamLen * (isPrimary ? 1 : 0.54);
-        const rayGrad = ctx.createLinearGradient(0, 0, Math.cos(ang) * len, Math.sin(ang) * len);
-        rayGrad.addColorStop(0, `rgba(255, 255, 255, ${(alpha * (isPrimary ? 0.92 : 0.65)).toFixed(3)})`);
-        rayGrad.addColorStop(0.32, `rgba(210, 238, 255, ${(alpha * 0.34).toFixed(3)})`);
-        rayGrad.addColorStop(1, 'rgba(180, 224, 255, 0)');
-
-        ctx.strokeStyle = rayGrad;
-        ctx.lineWidth = (isPrimary ? 1.15 : 0.72) * starScale;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos(ang) * len, Math.sin(ang) * len);
-        ctx.stroke();
-      }
-
-      // Pinpoint white diamond core
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, 0, Math.max(1.2, 1.8 * s.size * starScale * 0.75), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    } else if (s.kind === 'fivePoint') {
-      const alpha = 0.34 + twinkle * 0.62;
-      const r = s.size * starScale;
-      ctx.save();
-      ctx.translate(sx, sy);
-      ctx.rotate(s.rotation);
-      ctx.fillStyle = `rgba(244, 250, 255, ${alpha.toFixed(3)})`;
-      drawTinyFivePointStar(ctx, r);
-      ctx.restore();
-    } else {
-      // Subtle twinkling snow star glints along the lower blue ribbons
-      const alpha = 0.25 + twinkle * 0.55;
-      const r = s.size * starScale;
-      ctx.save();
-      ctx.translate(sx, sy);
-      ctx.rotate(s.rotation);
-      ctx.fillStyle = `rgba(236, 248, 255, ${alpha.toFixed(3)})`;
-      drawTinyFivePointStar(ctx, r);
-      ctx.restore();
-    }
+    ctx.globalAlpha = alpha;
+    const sprite = sprites.fivePoint[i % sprites.fivePoint.length];
+    ctx.drawImage(sprite, sx - drawSize * 0.5, sy - drawSize * 0.5, drawSize, drawSize);
   }
-
   ctx.restore();
-}
 
-function drawTinyFivePointStar(ctx: CanvasRenderingContext2D, outerR: number): void {
-  if (outerR < 1.35) {
-    ctx.beginPath();
-    ctx.arc(0, 0, outerR, 0, Math.PI * 2);
-    ctx.fill();
-    return;
+  if (filter === 'snow') return;
+
+  // Pass 2: Radiant 6- & 8-ray diamond star flares (single 'screen' blend mode, zero per-frame gradients)
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  for (let i = 0; i < stars.length; i++) {
+    const s = stars[i];
+    if (s.kind !== 'flare') continue;
+
+    const sx = s.rx * width + skyShiftX;
+    const sy = s.ry * height + skyShiftY;
+    const twinkle = 0.52 + 0.48 * Math.sin(t * s.twinkleSpeed + s.phase);
+    const beamLen = (24 + s.size * 18) * starScale * (0.82 + twinkle * 0.32);
+    const drawSize = beamLen * 2.18;
+
+    ctx.globalAlpha = 0.52 + twinkle * 0.48;
+    const sprite = s.rays === 8 ? sprites.flare8 : sprites.flare6;
+    ctx.drawImage(sprite, sx - drawSize * 0.5, sy - drawSize * 0.5, drawSize, drawSize);
   }
-  const innerR = outerR * 0.42;
-  ctx.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const rad = i % 2 === 0 ? outerR : innerR;
-    const ang = -Math.PI / 2 + (i * Math.PI) / 5;
-    const px = Math.cos(ang) * rad;
-    const py = Math.sin(ang) * rad;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
-  ctx.fill();
+  ctx.restore();
 }
 
 /**
  * Renders one parallax depth layer of soft, fluffy glowing snow tufts
+ * (fast flat sprite blits with zero per-flake matrix save/restore overhead).
  */
 export function drawFluffySnowLayer(
   ctx: CanvasRenderingContext2D,
@@ -957,9 +1044,13 @@ export function drawFluffySnowLayer(
   const sizeScale = Math.max(0.75, Math.min(1.45, scale * 0.95));
   const wrapW = width + 96;
   const wrapH = height + 72;
+  const driftBoost = 1 + snowIntensity * 0.45;
+  const spriteCount = atlas.sprites.length;
+
   ctx.save();
 
-  for (const flake of flakes) {
+  for (let i = 0; i < flakes.length; i++) {
+    const flake = flakes[i];
     if (flake.layer !== layer) continue;
 
     let extraOpacity = 1;
@@ -968,23 +1059,18 @@ export function drawFluffySnowLayer(
       extraOpacity = Math.min(1, (snowIntensity - flake.intensityThreshold) / 0.18);
     }
 
-    const driftBoost = 1 + snowIntensity * 0.45;
     const drift = Math.sin(t * flake.driftFreq + flake.phase) * flake.driftAmp * driftBoost * width;
     const rawX = flake.nx * wrapW + drift + shiftX;
     const rawY = flake.ny * wrapH + shiftY;
     const sx = ((rawX % wrapW) + wrapW) % wrapW - 48;
     const sy = ((rawY % wrapH) + wrapH) % wrapH - 36;
 
-    const shimmer = 0.82 + 0.18 * Math.sin(t * 2.1 + flake.phase);
+    const shimmer = 0.84 + 0.16 * Math.sin(t * 2.1 + flake.phase);
     const drawSize = flake.size * sizeScale * 2.2;
-    const sprite = atlas.sprites[flake.spriteIdx % atlas.sprites.length];
+    const half = drawSize * 0.5;
 
-    ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, flake.alpha * shimmer * extraOpacity));
-    ctx.translate(sx, sy);
-    ctx.rotate(flake.rotation + t * flake.rotSpeed);
-    ctx.drawImage(sprite, -drawSize * 0.5, -drawSize * 0.5, drawSize, drawSize);
-    ctx.restore();
+    ctx.drawImage(atlas.sprites[flake.spriteIdx % spriteCount], sx - half, sy - half, drawSize, drawSize);
   }
 
   ctx.restore();

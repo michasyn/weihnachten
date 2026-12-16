@@ -76,7 +76,7 @@ class ChristmasSoundEngine {
       reverbHighpass.frequency.setValueAtTime(190, ctx.currentTime);
 
       const convolver = ctx.createConvolver();
-      convolver.buffer = this.createHallImpulseResponse(ctx, 2.9, 2.7);
+      convolver.buffer = this.createHallImpulseResponse(ctx, 1.85, 2.5);
 
       const reverbDamp = ctx.createBiquadFilter();
       reverbDamp.type = 'lowpass';
@@ -1020,6 +1020,131 @@ class ChristmasSoundEngine {
         });
       });
     }
+  }
+
+  /** Enchanting ascending celestial harp glissando when catching a golden shooting star */
+  public playShootingStarWish(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    // Luminous Lydian-major harp cascade (C5 -> D5 -> E5 -> G5 -> B5 -> D6 -> G6 -> B6)
+    const harpNotes = [523.25, 587.33, 659.25, 783.99, 987.77, 1174.66, 1567.98, 1975.53];
+    harpNotes.forEach((freq, i) => {
+      this.playChristmasBell(freq, {
+        startOffset: i * 0.046,
+        gainPeak: 0.064 - i * 0.003,
+        duration: 2.3 - i * 0.1,
+        brightness: 1.16,
+        pan: -0.45 + (i / (harpNotes.length - 1)) * 0.9,
+        reverb: 1.65,
+        character: i >= 5 ? 'glass' : 'celesta',
+      });
+    });
+    this.playSleighShimmer(0.16, 0.024, 5);
+  }
+
+  /** Radiant festive cathedral bell fanfare when all 12 candles and the star are illuminated */
+  public playAllLightsFinale(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    const cascade = [523.25, 659.25, 783.99, 1046.5, 1174.66, 1318.51, 1567.98, 2093.0];
+    cascade.forEach((freq, i) => {
+      this.playChristmasBell(freq, {
+        startOffset: 0.04 + i * 0.075,
+        gainPeak: 0.078 - i * 0.003,
+        duration: 3.1 - i * 0.12,
+        brightness: 1.12,
+        pan: -0.5 + (i / (cascade.length - 1)) * 1.0,
+        reverb: 1.75,
+        character: i < 4 ? 'chime' : 'celesta',
+      });
+    });
+    this.playSleighShimmer(0.28, 0.036, 7);
+  }
+
+  /** Majestic two-chord soprano angelic choir cadence when 3+ angels grace the tree */
+  public playGrandAngelChoir(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    // Chord 1: Luminous Fmaj7/C swell
+    const chord1 = [523.25, 659.25, 698.46, 880.0, 1046.5];
+    const pans1 = [-0.52, -0.26, 0, 0.26, 0.52];
+    chord1.forEach((freq, i) => {
+      this.playAngelicChoirVoice(freq, {
+        startOffset: i * 0.045,
+        gainPeak: 0.072,
+        duration: 2.35,
+        pan: pans1[i],
+      });
+    });
+
+    // Chord 2: Radiant Cmaj9 resolution blooming gently out of Chord 1
+    const chord2 = [523.25, 659.25, 783.99, 987.77, 1174.66, 1567.98];
+    const pans2 = [-0.55, -0.33, -0.11, 0.11, 0.33, 0.55];
+    chord2.forEach((freq, i) => {
+      this.playAngelicChoirVoice(freq, {
+        startOffset: 1.15 + i * 0.042,
+        gainPeak: i === chord2.length - 1 ? 0.056 : 0.074,
+        duration: 3.3,
+        pan: pans2[i],
+      });
+    });
+  }
+
+  /** Distant festive silver sleigh bells sweeping gently from left to right across the night sky */
+  public playSleighFlyby(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    // 7 gentle rhythmic trotting sleigh-bell bursts panning across the stereo sky
+    const steps = 7;
+    for (let s = 0; s < steps; s++) {
+      const start = 0.08 + s * 0.42;
+      const u = s / (steps - 1);
+      const pan = -0.68 + u * 1.36;
+      const arc = Math.sin(Math.PI * (0.15 + u * 0.7)); // swell louder near center moon
+      const baseGain = 0.018 + arc * 0.022;
+
+      // Triple silver jingle cluster per reindeer stride
+      const freqs = [2637.02, 3135.96, 3951.07];
+      freqs.forEach((f, idx) => {
+        this.playChristmasBell(f + (Math.random() - 0.5) * 45, {
+          startOffset: start + idx * 0.028,
+          gainPeak: baseGain * (1 - idx * 0.18),
+          duration: 0.75 + Math.random() * 0.25,
+          brightness: 1.35,
+          pan,
+          reverb: 1.6,
+          character: 'glass',
+        });
+      });
+    }
+
+    // Soft nocturnal winter breeze gliding with the sleigh
+    const now = ctx.currentTime;
+    const windSrc = ctx.createBufferSource();
+    windSrc.buffer = this.getNoiseBuffer(ctx);
+    windSrc.loop = true;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(520, now);
+    filter.frequency.exponentialRampToValueAtTime(1080, now + 1.4);
+    filter.frequency.exponentialRampToValueAtTime(420, now + 3.2);
+    filter.Q.setValueAtTime(1.6, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.042, now + 0.9);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 3.2);
+
+    windSrc.connect(filter);
+    filter.connect(gain);
+    this.routeToStage(ctx, gain, 0, 1.5);
+    windSrc.start(now);
+    windSrc.stop(now + 3.3);
   }
 
   private playSoftRustle(gainPeak: number, duration: number, centerFreq: number): void {

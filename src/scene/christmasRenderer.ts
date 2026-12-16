@@ -27,6 +27,22 @@ import {
   paintStaticPainterlyBackdrop,
 } from './painterlyBackdrop';
 import { drawRealisticSpruceTree } from './realisticTreeCache';
+import {
+  createMagicState,
+  drawAuroraBorealis,
+  drawShootingStars,
+  drawSleighFlyby,
+  drawSnowFireflies,
+  drawTreeMagicOverlays,
+  MagicSceneState,
+  stepMagicState,
+  triggerAngelVeil,
+  triggerMeteorShower,
+  triggerSleighFlyby,
+  tryCatchShootingStar,
+} from './christmasMagic';
+
+export { triggerAngelVeil, triggerMeteorShower, triggerSleighFlyby };
 
 export interface StageTransform {
   scale: number;
@@ -120,6 +136,7 @@ export interface RendererAmbientState {
   skyStars: PainterlyStar[];
   backdropCache: PainterlyBackdropCache | null;
   particles: EffectParticle[];
+  magic: MagicSceneState;
   warmth: number;
   /** Smoothly interpolated snowfall intensity (0 = gentle calm snow, 1 = dense festive flurry with breeze) */
   snowIntensity: number;
@@ -134,6 +151,7 @@ export function createAmbientState(): RendererAmbientState {
     skyStars: createPainterlyStars(),
     backdropCache: null,
     particles: [],
+    magic: createMagicState(),
     warmth: 0,
     snowIntensity: 0,
     parallax: { x: 0, y: 0, targetX: 0, targetY: 0 },
@@ -250,14 +268,37 @@ export function computeTargetWarmth(scene: SceneState): number {
   return Math.max(0, Math.min(1, raw));
 }
 
+export function tryCatchShootingStarAtPoint(
+  ambient: RendererAmbientState,
+  screenX: number,
+  screenY: number,
+  transform: StageTransform,
+  now: number
+): { x: number; y: number } | null {
+  const p = computeParallaxLayerOffsets(ambient.parallax, transform.scale);
+  return tryCatchShootingStar(
+    ambient.magic,
+    screenX,
+    screenY,
+    transform.width,
+    transform.height,
+    p.skyX,
+    p.skyY,
+    now
+  );
+}
+
 export function stepAmbient(
   ambient: RendererAmbientState,
   scene: SceneState,
   now: number,
-  reducedMotion: boolean
+  reducedMotion: boolean,
+  started = false
 ): void {
   const dt = Math.min(0.05, Math.max(0.001, (now - ambient.lastFrameTime) / 1000));
   ambient.lastFrameTime = now;
+
+  stepMagicState(ambient.magic, scene, now, dt, started, reducedMotion);
 
   const targetWarmth = computeTargetWarmth(scene);
   const lerpRate = Math.min(1, dt * 3.8);
@@ -376,8 +417,11 @@ export function renderChristmasScene(
   if (useDirectBackdrop) {
     // Direct unshifted composite for crisp 1080x1920 PNG export
     paintStaticPainterlyBackdrop(ctx, width, height, horizonY, snowBaseY, scale);
+    drawAuroraBorealis(ctx, width, height, horizonY, scale, t, ambient.magic, 0, 0);
     drawPainterlyStars(ctx, ambient.skyStars, width, height, scale, t, 0, 0, 0, 0, 'all');
     drawPainterlyCrescentMoon(ctx, moonX, moonY, moonRadius, t, 0);
+    drawSleighFlyby(ctx, ambient.magic, width, height, scale, now, 0, 0);
+    drawSnowFireflies(ctx, ambient.magic, width, snowBaseY, scale, t, 0, 0);
   } else {
     ambient.backdropCache = getOrBuildPainterlyBackdrop(
       ambient.backdropCache,
@@ -400,11 +444,20 @@ export function renderChristmasScene(
       fullH
     );
 
+    // 1b. Gentle Northern Lights (Aurora) blooming softly as Christmas magic rises
+    drawAuroraBorealis(ctx, width, height, horizonY, scale, t, ambient.magic, p.skyX, p.skyY);
+
     // 2. Sky stars & diamond star flares (locked to the deep sky plane)
     drawPainterlyStars(ctx, ambient.skyStars, width, height, scale, t, p.skyX, p.skyY, 0, 0, 'sky');
 
     // 3. Glowing pulsing crescent moon (locked to the deep sky plane)
     drawPainterlyCrescentMoon(ctx, moonX, moonY, moonRadius, t, moonFlashBoost);
+
+    // 3b. Santa's sleigh & leaping reindeer silhouette gliding past the moon
+    drawSleighFlyby(ctx, ambient.magic, width, height, scale, now, p.skyX, p.skyY);
+
+    // 3c. Catchable golden shooting stars & stardust wish bursts
+    drawShootingStars(ctx, ambient.magic, width, height, scale, now, p.skyX, p.skyY);
 
     // 4. Mid-far plane: Impressionistic frosted evergreen forest along the horizon
     ctx.drawImage(
@@ -450,6 +503,18 @@ export function renderChristmasScene(
       p.foregroundX,
       p.foregroundY,
       'snow'
+    );
+
+    // 6b. Floating golden winter light motes / fireflies drifting above the snow meadow
+    drawSnowFireflies(
+      ctx,
+      ambient.magic,
+      width,
+      snowBaseY,
+      scale,
+      t,
+      p.foregroundX,
+      p.foregroundY
     );
   }
 
@@ -537,6 +602,11 @@ export function renderChristmasScene(
   // 15. Gifts under the tree (user gifts + special heirloom greeting gift sorted by depth)
   drawAllGifts(ctx, scene.gifts, warmth, now, t, scene.greetingOpened);
 
+  // 15b. Tree-anchored magic overlays (3-angel golden crown halo & wish shimmer wave)
+  if (!useDirectBackdrop) {
+    drawTreeMagicOverlays(ctx, ambient.magic, now, t);
+  }
+
   // 16. Sparkles & candle blow-out smoke
   drawEffectParticles(ctx, ambient.particles, now);
 
@@ -576,30 +646,155 @@ export function renderChristmasScene(
   ctx.restore();
 }
 
+interface EffectSpriteCache {
+  warmGlow: HTMLCanvasElement;
+  goldBead: HTMLCanvasElement;
+  candleBody: HTMLCanvasElement;
+  starburst: HTMLCanvasElement;
+  vignette: HTMLCanvasElement;
+}
+
+let cachedEffectSprites: EffectSpriteCache | null = null;
+
+function getEffectSprites(): EffectSpriteCache {
+  if (cachedEffectSprites) return cachedEffectSprites;
+
+  // 1. Warm golden candlelight & fairy-light halo sprite
+  const warmGlow = document.createElement('canvas');
+  warmGlow.width = 96;
+  warmGlow.height = 96;
+  const wCtx = warmGlow.getContext('2d');
+  if (wCtx) {
+    const g = wCtx.createRadialGradient(48, 48, 2, 48, 48, 48);
+    g.addColorStop(0, 'rgba(255, 236, 162, 0.92)');
+    g.addColorStop(0.34, 'rgba(255, 194, 88, 0.42)');
+    g.addColorStop(0.7, 'rgba(255, 152, 54, 0.12)');
+    g.addColorStop(1, 'rgba(255, 140, 40, 0)');
+    wCtx.fillStyle = g;
+    wCtx.fillRect(0, 0, 96, 96);
+  }
+
+  // 2. Glossy golden pearl bead sprite (replaces ~90 radial gradients/frame in Style 1 garland)
+  const goldBead = document.createElement('canvas');
+  goldBead.width = 24;
+  goldBead.height = 24;
+  const bCtx = goldBead.getContext('2d');
+  if (bCtx) {
+    const g = bCtx.createRadialGradient(9.5, 9.2, 1, 12, 12, 10.5);
+    g.addColorStop(0, '#fff7d6');
+    g.addColorStop(0.55, '#e5b349');
+    g.addColorStop(1, '#9d6c1c');
+    bCtx.fillStyle = g;
+    bCtx.beginPath();
+    bCtx.arc(12, 12, 10.5, 0, Math.PI * 2);
+    bCtx.fill();
+  }
+
+  // 3. Pre-rendered brass holder + cream wax candle + wick (anchor at (20, 48) in 2x sprite)
+  const candleBody = document.createElement('canvas');
+  candleBody.width = 40;
+  candleBody.height = 64;
+  const cCtx = candleBody.getContext('2d');
+  if (cCtx) {
+    cCtx.save();
+    cCtx.scale(2, 2);
+    const cx = 10;
+    const cy = 24;
+
+    const holderGrad = cCtx.createLinearGradient(cx - 6, cy, cx + 6, cy + 6);
+    holderGrad.addColorStop(0, '#a67521');
+    holderGrad.addColorStop(0.5, '#f2cf75');
+    holderGrad.addColorStop(1, '#8c5e14');
+    cCtx.fillStyle = holderGrad;
+    cCtx.beginPath();
+    cCtx.ellipse(cx, cy + 2, 6.2, 2.8, 0, 0, Math.PI * 2);
+    cCtx.fill();
+
+    const candleH = 18;
+    const candleW = 5.4;
+    const waxGrad = cCtx.createLinearGradient(cx - candleW * 0.5, cy - candleH, cx + candleW * 0.5, cy);
+    waxGrad.addColorStop(0, '#ebe0c9');
+    waxGrad.addColorStop(0.45, '#fffaf0');
+    waxGrad.addColorStop(1, '#cab99c');
+    cCtx.fillStyle = waxGrad;
+    cCtx.beginPath();
+    cCtx.roundRect(cx - candleW * 0.5, cy - candleH, candleW, candleH + 1, [2, 2, 1, 1]);
+    cCtx.fill();
+
+    cCtx.strokeStyle = '#2d241e';
+    cCtx.lineWidth = 1.1;
+    cCtx.beginPath();
+    cCtx.moveTo(cx, cy - candleH);
+    cCtx.lineTo(cx, cy - candleH - 3.6);
+    cCtx.stroke();
+    cCtx.restore();
+  }
+
+  // 4. Pre-rendered 12-ray golden starburst sprite for treetop star
+  const starburst = document.createElement('canvas');
+  starburst.width = 192;
+  starburst.height = 192;
+  const sCtx = starburst.getContext('2d');
+  if (sCtx) {
+    sCtx.save();
+    sCtx.translate(96, 96);
+    const aura = sCtx.createRadialGradient(0, 0, 4, 0, 0, 92);
+    aura.addColorStop(0, 'rgba(255, 245, 195, 0.78)');
+    aura.addColorStop(0.32, 'rgba(255, 210, 102, 0.36)');
+    aura.addColorStop(0.7, 'rgba(255, 178, 68, 0.1)');
+    aura.addColorStop(1, 'rgba(255, 160, 50, 0)');
+    sCtx.fillStyle = aura;
+    sCtx.beginPath();
+    sCtx.arc(0, 0, 92, 0, Math.PI * 2);
+    sCtx.fill();
+
+    for (let i = 0; i < 12; i++) {
+      const ang = (Math.PI * 2 * i) / 12;
+      const len = i % 2 === 0 ? 58 : 36;
+      const ex = Math.cos(ang) * len;
+      const ey = Math.sin(ang) * len;
+      const rayGrad = sCtx.createLinearGradient(0, 0, ex, ey);
+      rayGrad.addColorStop(0, 'rgba(255, 248, 214, 0.68)');
+      rayGrad.addColorStop(1, 'rgba(255, 220, 120, 0)');
+      sCtx.strokeStyle = rayGrad;
+      sCtx.lineWidth = i % 2 === 0 ? 2.2 : 1.2;
+      sCtx.beginPath();
+      sCtx.moveTo(0, 0);
+      sCtx.lineTo(ex, ey);
+      sCtx.stroke();
+    }
+    sCtx.restore();
+  }
+
+  // 5. Pre-rendered subtle cool midnight outer vignette
+  const vignette = document.createElement('canvas');
+  vignette.width = 128;
+  vignette.height = 128;
+  const vCtx = vignette.getContext('2d');
+  if (vCtx) {
+    const g = vCtx.createRadialGradient(64, 59, 44, 64, 64, 102);
+    g.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    g.addColorStop(1, 'rgba(3, 8, 22, 0.36)');
+    vCtx.fillStyle = g;
+    vCtx.fillRect(0, 0, 128, 128);
+  }
+
+  cachedEffectSprites = { warmGlow, goldBead, candleBody, starburst, vignette };
+  return cachedEffectSprites;
+}
+
 function drawTreeAmbientGlow(
   ctx: CanvasRenderingContext2D,
   warmth: number,
   t: number
 ): void {
+  const sprites = getEffectSprites();
+  const pulse = 0.96 + 0.04 * Math.sin(t * 2.4);
+  const r = 198 * pulse;
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
-  const pulse = 0.96 + 0.04 * Math.sin(t * 2.4);
-  // Tight, cozy warm halo directly behind the pine boughs so outer midnight-blue stays crisp
-  const grad = ctx.createRadialGradient(
-    TREE_CENTER_X,
-    360,
-    12,
-    TREE_CENTER_X,
-    365,
-    195 * pulse
-  );
-  grad.addColorStop(0, `rgba(255, 206, 110, ${(warmth * 0.28).toFixed(3)})`);
-  grad.addColorStop(0.48, `rgba(255, 174, 78, ${(warmth * 0.11).toFixed(3)})`);
-  grad.addColorStop(1, 'rgba(255, 150, 50, 0)');
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.arc(TREE_CENTER_X, 362, 200, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.globalAlpha = Math.min(1, warmth * 0.34);
+  ctx.drawImage(sprites.warmGlow, TREE_CENTER_X - r, 362 - r, r * 2, r * 2);
   ctx.restore();
 }
 
@@ -703,17 +898,12 @@ function drawGarlands(
       }
       ctx.stroke();
 
+      const beadSprite = getEffectSprites().goldBead;
       for (let i = 0; i <= maxBeads; i++) {
         const pt = samplePoint(i / beadCount);
         const r = 3.2 + (i % 2 === 0 ? 0.8 : 0);
-        const g = ctx.createRadialGradient(pt.x - 1, pt.y - 1.1, 0.4, pt.x, pt.y, r);
-        g.addColorStop(0, '#fff7d6');
-        g.addColorStop(0.55, '#e5b349');
-        g.addColorStop(1, '#9d6c1c');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
-        ctx.fill();
+        const d = r * 2.28;
+        ctx.drawImage(beadSprite, pt.x - d * 0.5, pt.y - d * 0.5, d, d);
       }
     } else if (style === 2) {
       // Style 2: Festive Crimson Velvet Ribbon with Gold Trim
@@ -785,25 +975,29 @@ function drawGarlands(
 
       const lightCount = 10 + sIdx * 3;
       const maxLights = Math.max(1, Math.floor(lightCount * easedReveal));
+      const warmGlow = getEffectSprites().warmGlow;
+
+      // Batch all warm micro halos using cached glow sprite (zero per-frame radial gradients)
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
       for (let i = 0; i <= maxLights; i++) {
         const pt = samplePoint(i / lightCount);
         const flicker = 0.68 + 0.32 * Math.sin(t * 3.1 + sIdx * 2.1 + i * 1.4);
-
-        // Warm micro halo
-        const halo = ctx.createRadialGradient(pt.x, pt.y, 0.5, pt.x, pt.y, 10.5 * flicker);
-        halo.addColorStop(0, `rgba(255, 238, 176, ${(0.55 * flicker).toFixed(3)})`);
-        halo.addColorStop(1, 'rgba(255, 210, 115, 0)');
-        ctx.fillStyle = halo;
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 11, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Crisp star bulb
-        ctx.fillStyle = '#fff9df';
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 2.2, 0, Math.PI * 2);
-        ctx.fill();
+        const r = 11 * flicker;
+        ctx.globalAlpha = 0.62 * flicker;
+        ctx.drawImage(warmGlow, pt.x - r, pt.y - r, r * 2, r * 2);
       }
+      ctx.restore();
+
+      // Crisp star bulbs in one single fill call
+      ctx.fillStyle = '#fff9df';
+      ctx.beginPath();
+      for (let i = 0; i <= maxLights; i++) {
+        const pt = samplePoint(i / lightCount);
+        ctx.moveTo(pt.x + 2.2, pt.y);
+        ctx.arc(pt.x, pt.y, 2.2, 0, Math.PI * 2);
+      }
+      ctx.fill();
     }
   }
   ctx.restore();
@@ -816,38 +1010,11 @@ function drawCandle(
   t: number
 ): void {
   const { x, y, lit, phase, changedAt } = candle;
-  ctx.save();
-
-  // Brass clip holder
-  const holderGrad = ctx.createLinearGradient(x - 6, y, x + 6, y + 6);
-  holderGrad.addColorStop(0, '#a67521');
-  holderGrad.addColorStop(0.5, '#f2cf75');
-  holderGrad.addColorStop(1, '#8c5e14');
-  ctx.fillStyle = holderGrad;
-  ctx.beginPath();
-  ctx.ellipse(x, y + 2, 6.2, 2.8, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Candle wax body
+  const sprites = getEffectSprites();
   const candleH = 18;
-  const candleW = 5.4;
-  const waxGrad = ctx.createLinearGradient(x - candleW * 0.5, y - candleH, x + candleW * 0.5, y);
-  waxGrad.addColorStop(0, '#ebe0c9');
-  waxGrad.addColorStop(0.45, '#fffaf0');
-  waxGrad.addColorStop(1, '#cab99c');
-  ctx.fillStyle = waxGrad;
 
-  ctx.beginPath();
-  ctx.roundRect(x - candleW * 0.5, y - candleH, candleW, candleH + 1, [2, 2, 1, 1]);
-  ctx.fill();
-
-  // Wick
-  ctx.strokeStyle = '#2d241e';
-  ctx.lineWidth = 1.1;
-  ctx.beginPath();
-  ctx.moveTo(x, y - candleH);
-  ctx.lineTo(x, y - candleH - 3.6);
-  ctx.stroke();
+  // Pre-rendered brass clip holder, wax cylinder & wick (anchor at (10, 24) in 20x32 logical space)
+  ctx.drawImage(sprites.candleBody, x - 10, y - 24, 20, 32);
 
   if (lit) {
     const igniteAnim = Math.max(0, Math.min(1, (now - changedAt) / 220));
@@ -859,30 +1026,15 @@ function drawCandle(
       const flameW = Math.max(0.4, (4.3 + flickerA * 0.35) * igniteAnim);
       const flameBaseY = y - candleH - 2.5;
 
-      // Warm golden candlelight halo radiating onto nearby boughs & ornaments
+      // Warm golden candlelight halo via cached glow sprite
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
       const haloR = Math.max(2.5, (46 + flickerB * 4.5) * igniteAnim);
-      const haloInnerR = Math.min(2, haloR * 0.25);
-      const halo = ctx.createRadialGradient(
-        x + sway * 0.5,
-        flameBaseY - flameH * 0.45,
-        haloInnerR,
-        x,
-        flameBaseY - 4,
-        haloR
-      );
-      halo.addColorStop(0, 'rgba(255, 232, 152, 0.62)');
-      halo.addColorStop(0.32, 'rgba(255, 192, 86, 0.28)');
-      halo.addColorStop(0.7, 'rgba(255, 152, 54, 0.08)');
-      halo.addColorStop(1, 'rgba(255, 140, 40, 0)');
-      ctx.fillStyle = halo;
-      ctx.beginPath();
-      ctx.arc(x, flameBaseY - 4, haloR, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.globalAlpha = 0.68 * igniteAnim;
+      ctx.drawImage(sprites.warmGlow, x - haloR, flameBaseY - 4 - haloR, haloR * 2, haloR * 2);
       ctx.restore();
 
-      // Outer amber-orange teardrop flame
+      // Outer amber-gold teardrop flame (zero per-frame gradient allocation)
       ctx.beginPath();
       ctx.moveTo(x, flameBaseY);
       ctx.bezierCurveTo(
@@ -901,20 +1053,16 @@ function drawCandle(
         x,
         flameBaseY
       );
-      const outerGrad = ctx.createLinearGradient(x, flameBaseY, x + sway, flameBaseY - flameH);
-      outerGrad.addColorStop(0, '#ff8f1f');
-      outerGrad.addColorStop(0.55, '#ffd052');
-      outerGrad.addColorStop(1, '#fff5c0');
-      ctx.fillStyle = outerGrad;
+      ctx.fillStyle = '#ffbe3d';
       ctx.fill();
 
-      // Inner white-gold core
+      // Warm amber lower body + white-gold incandescent core
       ctx.beginPath();
       ctx.ellipse(
         x + sway * 0.28,
         flameBaseY - flameH * 0.34,
-        Math.max(0.2, flameW * 0.38),
-        Math.max(0.2, flameH * 0.3),
+        Math.max(0.2, flameW * 0.4),
+        Math.max(0.2, flameH * 0.32),
         sway * 0.05,
         0,
         Math.PI * 2
@@ -933,8 +1081,6 @@ function drawCandle(
       ctx.fill();
     }
   }
-
-  ctx.restore();
 }
 
 function drawTreetopStar(
@@ -954,39 +1100,17 @@ function drawTreetopStar(
       ? Math.max(0, 1 - starElapsed / 280)
       : 0;
 
-  // Radiant golden starburst rays when lit
+  // Radiant golden starburst rays when lit (single rotated sprite blit)
   if (litBlend > 0.01) {
+    const starburst = getEffectSprites().starburst;
+    const breathe = 0.94 + 0.06 * Math.sin(t * 2.6);
+    const r = 92 * breathe * (0.45 + 0.55 * litBlend);
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
-    const breathe = 0.94 + 0.06 * Math.sin(t * 2.6);
-
-    // Wide celestial aura
-    const aura = ctx.createRadialGradient(x, y, 4, x, y, 88 * breathe);
-    aura.addColorStop(0, `rgba(255, 245, 195, ${(0.75 * litBlend).toFixed(3)})`);
-    aura.addColorStop(0.32, `rgba(255, 210, 102, ${(0.36 * litBlend).toFixed(3)})`);
-    aura.addColorStop(0.7, `rgba(255, 178, 68, ${(0.1 * litBlend).toFixed(3)})`);
-    aura.addColorStop(1, 'rgba(255, 160, 50, 0)');
-    ctx.fillStyle = aura;
-    ctx.beginPath();
-    ctx.arc(x, y, 90, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Gently rotating fine light rays
+    ctx.globalAlpha = litBlend;
     ctx.translate(x, y);
     ctx.rotate(t * 0.09);
-    for (let i = 0; i < 12; i++) {
-      const ang = (Math.PI * 2 * i) / 12;
-      const len = (i % 2 === 0 ? 54 : 34) * breathe * litBlend;
-      const rayGrad = ctx.createLinearGradient(0, 0, Math.cos(ang) * len, Math.sin(ang) * len);
-      rayGrad.addColorStop(0, `rgba(255, 248, 214, ${(0.65 * litBlend).toFixed(3)})`);
-      rayGrad.addColorStop(1, 'rgba(255, 220, 120, 0)');
-      ctx.strokeStyle = rayGrad;
-      ctx.lineWidth = i % 2 === 0 ? 2.2 : 1.2;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(Math.cos(ang) * len, Math.sin(ang) * len);
-      ctx.stroke();
-    }
+    ctx.drawImage(starburst, -r, -r, r * 2, r * 2);
     ctx.restore();
   }
 
@@ -2067,18 +2191,7 @@ function drawSubtleVignette(
   width: number,
   height: number
 ): void {
-  const vig = ctx.createRadialGradient(
-    width * 0.5,
-    height * 0.46,
-    Math.min(width, height) * 0.34,
-    width * 0.5,
-    height * 0.5,
-    Math.max(width, height) * 0.8
-  );
-  vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
-  vig.addColorStop(1, 'rgba(3, 8, 22, 0.36)');
-  ctx.fillStyle = vig;
-  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(getEffectSprites().vignette, 0, 0, width, height);
 }
 
 function drawMiniStar(
