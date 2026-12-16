@@ -35,9 +35,13 @@ export interface FluffySnowFlake {
 }
 
 export interface PainterlyBackdropCache {
-  canvas: HTMLCanvasElement;
+  skyCanvas: HTMLCanvasElement;
+  forestCanvas: HTMLCanvasElement;
+  snowCanvas: HTMLCanvasElement;
   width: number;
   height: number;
+  bleedX: number;
+  bleedY: number;
   horizonY: number;
   snowBaseY: number;
 }
@@ -235,8 +239,11 @@ export function createFluffySnowAtlas(): FluffySnowAtlas {
 }
 
 /**
- * Ensures we have a cached offscreen canvas of the static painterly background
- * matching the current viewport dimensions.
+ * Ensures we have cached overscanned offscreen canvases for the 3 static depth planes:
+ * 1. Sky + dappled brushwork frame (deepest layer)
+ * 2. Impressionistic frosted evergreen horizon forest (mid-far layer)
+ * 3. Layered cool-blue snow meadow (foreground ground layer)
+ * Overscan margins prevent any edge clipping during 3D tilt/mouse parallax.
  */
 export function getOrBuildPainterlyBackdrop(
   existing: PainterlyBackdropCache | null,
@@ -250,29 +257,77 @@ export function getOrBuildPainterlyBackdrop(
   const rh = Math.max(1, Math.round(height));
   const rHorizon = Math.round(horizonY);
   const rSnow = Math.round(snowBaseY);
+  const bleedX = Math.max(48, Math.ceil(40 * Math.max(1, scale)));
+  const bleedY = Math.max(32, Math.ceil(28 * Math.max(1, scale)));
 
   if (
     existing &&
     existing.width === rw &&
     existing.height === rh &&
+    existing.bleedX === bleedX &&
+    existing.bleedY === bleedY &&
     Math.abs(existing.horizonY - rHorizon) <= 1 &&
     Math.abs(existing.snowBaseY - rSnow) <= 1
   ) {
     return existing;
   }
 
-  const canvas = existing ? existing.canvas : document.createElement('canvas');
-  canvas.width = rw;
-  canvas.height = rh;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    paintStaticPainterlyBackdrop(ctx, rw, rh, horizonY, snowBaseY, scale);
+  const fullW = rw + bleedX * 2;
+  const fullH = rh + bleedY * 2;
+  const shiftedHorizonY = horizonY + bleedY;
+  const shiftedSnowBaseY = snowBaseY + bleedY;
+
+  const skyCanvas = existing ? existing.skyCanvas : document.createElement('canvas');
+  skyCanvas.width = fullW;
+  skyCanvas.height = fullH;
+  const skyCtx = skyCanvas.getContext('2d');
+  if (skyCtx) {
+    skyCtx.clearRect(0, 0, fullW, fullH);
+    paintSkyLayer(skyCtx, fullW, fullH, shiftedHorizonY, scale, mulberry32(8122026));
+  }
+
+  const forestCanvas = existing ? existing.forestCanvas : document.createElement('canvas');
+  forestCanvas.width = fullW;
+  forestCanvas.height = fullH;
+  const forestCtx = forestCanvas.getContext('2d');
+  if (forestCtx) {
+    forestCtx.clearRect(0, 0, fullW, fullH);
+    // Extend forest base slightly beneath snowBaseY so vertical parallax never reveals a seam
+    drawPainterlyHorizonForest(
+      forestCtx,
+      fullW,
+      shiftedHorizonY,
+      shiftedSnowBaseY + 4 * scale,
+      scale,
+      mulberry32(8122027)
+    );
+  }
+
+  const snowCanvas = existing ? existing.snowCanvas : document.createElement('canvas');
+  snowCanvas.width = fullW;
+  snowCanvas.height = fullH;
+  const snowCtx = snowCanvas.getContext('2d');
+  if (snowCtx) {
+    snowCtx.clearRect(0, 0, fullW, fullH);
+    drawLayeredBlueSnowBands(
+      snowCtx,
+      fullW,
+      fullH,
+      shiftedHorizonY,
+      shiftedSnowBaseY,
+      scale,
+      mulberry32(8122028)
+    );
   }
 
   return {
-    canvas,
+    skyCanvas,
+    forestCanvas,
+    snowCanvas,
     width: rw,
     height: rh,
+    bleedX,
+    bleedY,
     horizonY: rHorizon,
     snowBaseY: rSnow,
   };
@@ -281,7 +336,7 @@ export function getOrBuildPainterlyBackdrop(
 /**
  * Renders the full static painterly winter sky, dappled framing brush texture,
  * impressionistic frosted evergreen horizon, and layered sweeping blue snow bands.
- * Used both to populate the live cache and directly for crisp 1080x1920 PNG export.
+ * Used directly for crisp 1080x1920 PNG export (with zero parallax offset).
  */
 export function paintStaticPainterlyBackdrop(
   ctx: CanvasRenderingContext2D,
@@ -291,7 +346,21 @@ export function paintStaticPainterlyBackdrop(
   snowBaseY: number,
   scale: number
 ): void {
-  const rand = mulberry32(8122026);
+  ctx.save();
+  paintSkyLayer(ctx, width, height, horizonY, scale, mulberry32(8122026));
+  drawPainterlyHorizonForest(ctx, width, horizonY, snowBaseY, scale, mulberry32(8122027));
+  drawLayeredBlueSnowBands(ctx, width, height, horizonY, snowBaseY, scale, mulberry32(8122028));
+  ctx.restore();
+}
+
+function paintSkyLayer(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  horizonY: number,
+  scale: number,
+  rand: () => number
+): void {
   ctx.save();
 
   // 1. Deep midnight-indigo base sky
@@ -338,7 +407,7 @@ export function paintStaticPainterlyBackdrop(
   const cloudDabs = Math.min(260, Math.max(130, Math.round((width * height) / 4800)));
   for (let i = 0; i < cloudDabs; i++) {
     const cx = rand() * width;
-    const cy = rand() * (horizonY + 24 * scale);
+    const cy = rand() * (horizonY + 34 * scale);
     const rx = (18 + rand() * 52) * Math.max(0.7, scale * 0.85);
     const ry = rx * (0.45 + rand() * 0.45);
     const rot = (rand() - 0.5) * Math.PI;
@@ -376,7 +445,7 @@ export function paintStaticPainterlyBackdrop(
   const brushCount = Math.min(900, Math.max(460, Math.round((width * height) / 1150)));
   for (let i = 0; i < brushCount; i++) {
     const px = rand() * width;
-    const py = rand() * (horizonY + 12 * scale);
+    const py = rand() * (horizonY + 24 * scale);
 
     // Compute elliptical framing weight: strong along upper arch & left/right margins, soft/open in center heart
     const nx = (px - width * 0.5) / (width * 0.5);
@@ -413,12 +482,6 @@ export function paintStaticPainterlyBackdrop(
     ctx.fill();
     ctx.restore();
   }
-
-  // 5. Impressionistic frosted evergreen forest along the horizon
-  drawPainterlyHorizonForest(ctx, width, horizonY, snowBaseY, scale, rand);
-
-  // 6. Sweeping layered cool-blue snow ribbons across the foreground
-  drawLayeredBlueSnowBands(ctx, width, height, horizonY, snowBaseY, scale, rand);
 
   ctx.restore();
 }
@@ -625,10 +688,10 @@ export function drawPainterlyCrescentMoon(
   radius: number,
   t: number
 ): void {
-  // Smooth organic breathing pulse (0..1)
-  const rawWave = 0.5 + 0.5 * Math.sin(t * 1.65);
+  // Smooth, slow organic breathing pulse (0..1)
+  const rawWave = 0.5 + 0.5 * Math.sin(t * 0.5);
   const pulse = rawWave * rawWave * (3 - 2 * rawWave);
-  const subtleShimmer = 0.5 + 0.5 * Math.sin(t * 3.1 + 0.8);
+  const subtleShimmer = 0.5 + 0.5 * Math.sin(t * 0.93 + 0.8);
 
   ctx.save();
 
@@ -732,14 +795,23 @@ export function drawPainterlyStars(
   width: number,
   height: number,
   scale: number,
-  t: number
+  t: number,
+  skyShiftX = 0,
+  skyShiftY = 0,
+  snowShiftX = 0,
+  snowShiftY = 0,
+  filter: 'all' | 'sky' | 'snow' = 'all'
 ): void {
   const starScale = Math.max(0.75, Math.min(1.5, scale));
   ctx.save();
 
   for (const s of stars) {
-    const sx = s.rx * width;
-    const sy = s.ry * height;
+    const isSnowSparkle = s.kind === 'snowSparkle';
+    if (filter === 'sky' && isSnowSparkle) continue;
+    if (filter === 'snow' && !isSnowSparkle) continue;
+
+    const sx = s.rx * width + (isSnowSparkle ? snowShiftX : skyShiftX);
+    const sy = s.ry * height + (isSnowSparkle ? snowShiftY : skyShiftY);
     const twinkle = 0.52 + 0.48 * Math.sin(t * s.twinkleSpeed + s.phase);
 
     if (s.kind === 'flare') {
@@ -842,16 +914,22 @@ export function drawFluffySnowLayer(
   width: number,
   height: number,
   scale: number,
-  t: number
+  t: number,
+  shiftX = 0,
+  shiftY = 0
 ): void {
   const sizeScale = Math.max(0.75, Math.min(1.45, scale * 0.95));
+  const wrapW = width + 96;
+  const wrapH = height + 72;
   ctx.save();
 
   for (const flake of flakes) {
     if (flake.layer !== layer) continue;
     const drift = Math.sin(t * flake.driftFreq + flake.phase) * flake.driftAmp * width;
-    const sx = ((flake.nx * width + drift) % (width + 40) + (width + 40)) % (width + 40) - 20;
-    const sy = flake.ny * height;
+    const rawX = flake.nx * wrapW + drift + shiftX;
+    const rawY = flake.ny * wrapH + shiftY;
+    const sx = ((rawX % wrapW) + wrapW) % wrapW - 48;
+    const sy = ((rawY % wrapH) + wrapH) % wrapH - 36;
 
     const shimmer = 0.82 + 0.18 * Math.sin(t * 2.1 + flake.phase);
     const drawSize = flake.size * sizeScale * 2.2;

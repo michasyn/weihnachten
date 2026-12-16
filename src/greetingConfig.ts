@@ -13,5 +13,30 @@ Wir wünschen dir besinnliche, lichterfüllte Weihnachtstage voller Ruhe, Geborg
 
 export const GREETING_SENDER = 'Herzliche Grüße, Deine Familie';
 
-/** Relativer Pfad zur Hintergrundmusik (z. B. im Ordner public/music.mp3) */
-export const BACKGROUND_MUSIC_SRC = './music.mp3';
+export interface BackgroundMusicTrack {
+  id: number;
+  label: string;
+  src: string;
+}
+
+/** Relative Pfade zu den drei Hintergrundmusik-Stücken (GitHub-Pages-kompatibel) */
+export const BACKGROUND_MUSIC_TRACKS: readonly BackgroundMusicTrack[] = [
+  {
+    id: 1,
+    label: 'Musikstück 1',
+    src: './assets/aistudio/christmas-01_a2f3b4a4.mp3',
+  },
+  {
+    id: 2,
+    label: 'Musikstück 2',
+    src: './assets/aistudio/christmas-02_3d3128fa.mp3',
+  },
+  {
+    id: 3,
+    label: 'Musikstück 3',
+    src: './assets/aistudio/christmas-03_9c7ce399.mp3',
+  },
+];
+
+/** Standard-Startstück */
+export const BACKGROUND_MUSIC_SRC = BACKGROUND_MUSIC_TRACKS[0].src;

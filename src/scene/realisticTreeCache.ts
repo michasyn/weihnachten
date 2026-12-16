@@ -11,6 +11,8 @@ import { createInitialCandles, getTreeHalfWidthAtY, TREE_CENTER_X } from './tree
 export interface RealisticTreeCache {
   nightCanvas: HTMLCanvasElement;
   litCanvas: HTMLCanvasElement;
+  /** 1:1 stage-resolution alpha occupancy mask derived directly from the rendered spruce needles */
+  foliageMask: Uint8Array;
   originX: number;
   originY: number;
   width: number;
@@ -69,21 +71,153 @@ function mulberry32(seed: number): () => number {
 
 let cachedTree: RealisticTreeCache | null = null;
 
+function buildFoliageMask(sourceCanvas: HTMLCanvasElement): Uint8Array {
+  const mask = new Uint8Array(TREE_BOX_W * TREE_BOX_H);
+  const ctx = sourceCanvas.getContext('2d');
+  if (!ctx) return mask;
+
+  try {
+    const srcW = sourceCanvas.width;
+    const srcH = sourceCanvas.height;
+    const data = ctx.getImageData(0, 0, srcW, srcH).data;
+
+    for (let ly = 0; ly < TREE_BOX_H; ly++) {
+      const sy0 = Math.max(0, Math.floor(ly * SUPERSAMPLE));
+      const sy1 = Math.min(srcH - 1, Math.ceil((ly + 1) * SUPERSAMPLE) - 1);
+      const rowOffset = ly * TREE_BOX_W;
+
+      for (let lx = 0; lx < TREE_BOX_W; lx++) {
+        const sx0 = Math.max(0, Math.floor(lx * SUPERSAMPLE));
+        const sx1 = Math.min(srcW - 1, Math.ceil((lx + 1) * SUPERSAMPLE) - 1);
+        let maxAlpha = 0;
+
+        for (let sy = sy0; sy <= sy1; sy++) {
+          const base = sy * srcW;
+          for (let sx = sx0; sx <= sx1; sx++) {
+            const a = data[(base + sx) * 4 + 3];
+            if (a > maxAlpha) maxAlpha = a;
+          }
+        }
+        mask[rowOffset + lx] = maxAlpha;
+      }
+    }
+  } catch {
+    // Keep empty mask if image data readout is ever unavailable
+  }
+
+  return mask;
+}
+
 export function getRealisticTreeCache(): RealisticTreeCache {
   if (cachedTree) return cachedTree;
 
   const nightCanvas = buildTreeLayer(NIGHT_PALETTE);
   const litCanvas = buildTreeLayer(LIT_PALETTE);
+  const foliageMask = buildFoliageMask(nightCanvas);
 
   cachedTree = {
     nightCanvas,
     litCanvas,
+    foliageMask,
     originX: TREE_BOX_X,
     originY: TREE_BOX_Y,
     width: TREE_BOX_W,
     height: TREE_BOX_H,
   };
   return cachedTree;
+}
+
+const DEFAULT_BRANCH_TOLERANCE = 14;
+
+/** Precomputed integer search offsets sorted by ascending Euclidean distance for fast concentric snapping */
+const SNAP_OFFSETS: Array<{ dx: number; dy: number; dist: number }> = (() => {
+  const offsets: Array<{ dx: number; dy: number; dist: number }> = [];
+  const maxR = 20;
+  for (let dy = -maxR; dy <= maxR; dy++) {
+    for (let dx = -maxR; dx <= maxR; dx++) {
+      const distSq = dx * dx + dy * dy;
+      if (distSq > 0 && distSq <= maxR * maxR) {
+        offsets.push({ dx, dy, dist: Math.sqrt(distSq) });
+      }
+    }
+  }
+  offsets.sort((a, b) => a.dist - b.dist);
+  return offsets;
+})();
+
+function sampleFoliageAlpha(cache: RealisticTreeCache, stageX: number, stageY: number): number {
+  const lx = Math.round(stageX) - cache.originX;
+  const ly = Math.round(stageY) - cache.originY;
+  if (lx < 0 || lx >= cache.width || ly < 0 || ly >= cache.height) return 0;
+  return cache.foliageMask[ly * cache.width + lx];
+}
+
+export interface TreeDecorationHit {
+  x: number;
+  y: number;
+  snapped: boolean;
+}
+
+/**
+ * Checks whether a virtual stage coordinate hits any actual rendered spruce branch or protruding tip.
+ * - Direct hits on pine needles place the ornament exactly where tapped.
+ * - Near-misses within `toleranceRadius` gently snap the ornament onto the nearest branch needles.
+ * - Taps clearly outside the branches return `null`.
+ */
+export function resolveTreeDecorationPoint(
+  x: number,
+  y: number,
+  toleranceRadius = DEFAULT_BRANCH_TOLERANCE
+): TreeDecorationHit | null {
+  const cache = getRealisticTreeCache();
+
+  // Fast bounding-box rejection (also prevents placing ornaments above the spire tip)
+  if (
+    x < cache.originX - toleranceRadius ||
+    x > cache.originX + cache.width + toleranceRadius ||
+    y < 108 ||
+    y > cache.originY + cache.height + toleranceRadius
+  ) {
+    return null;
+  }
+
+  // 1. Direct branch hit (including tiny 1px needle gaps inside a twig)
+  if (
+    sampleFoliageAlpha(cache, x, y) >= 38 ||
+    sampleFoliageAlpha(cache, x - 1, y) >= 58 ||
+    sampleFoliageAlpha(cache, x + 1, y) >= 58 ||
+    sampleFoliageAlpha(cache, x, y - 1) >= 58 ||
+    sampleFoliageAlpha(cache, x, y + 1) >= 58
+  ) {
+    return { x, y, snapped: false };
+  }
+
+  // 2. Finger-tolerance concentric search: gently pull near-misses onto the nearest branch tip
+  const clampedTol = Math.min(20, Math.max(1, toleranceRadius));
+  for (let i = 0; i < SNAP_OFFSETS.length; i++) {
+    const off = SNAP_OFFSETS[i];
+    if (off.dist > clampedTol) break;
+
+    const hitX = x + off.dx;
+    const hitY = y + off.dy;
+    if (hitY < 108) continue;
+
+    if (sampleFoliageAlpha(cache, hitX, hitY) >= 52) {
+      // Gently tuck 2.5 stage units inward along the snap vector if solid needles exist there,
+      // so ornaments visually hug the twig instead of balancing on a 1px outer needle tip
+      const ux = off.dx / off.dist;
+      const uy = off.dy / off.dist;
+      const tuckX = hitX + ux * 2.5;
+      const tuckY = hitY + uy * 2.5;
+
+      if (tuckY >= 108 && sampleFoliageAlpha(cache, tuckX, tuckY) >= 78) {
+        return { x: tuckX, y: tuckY, snapped: true };
+      }
+      return { x: hitX, y: hitY, snapped: true };
+    }
+  }
+
+  return null;
 }
 
 interface MajorArmSpec {

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, Check, RotateCcw, Trash2, Volume2, VolumeX } from 'lucide-react';
-import { soundEngine } from './audio/soundEngine';
+import { Camera, Check, Music, Music2, Music4, RotateCcw, Trash2 } from 'lucide-react';
+import { MusicPlaybackState, soundEngine } from './audio/soundEngine';
+import { BACKGROUND_MUSIC_TRACKS } from './greetingConfig';
 import { DecorationBar } from './components/DecorationBar';
 import { GreetingLetterModal } from './components/GreetingLetterModal';
 import { WelcomeOverlay } from './components/WelcomeOverlay';
@@ -16,13 +17,14 @@ import {
   StageTransform,
   stepAmbient,
 } from './scene/christmasRenderer';
+import { ParallaxController } from './scene/parallaxController';
+import { resolveTreeDecorationPoint } from './scene/realisticTreeCache';
 import {
   BAUBLE_PALETTES,
   clampGiftPosition,
   createInitialCandles,
   GIFT_STYLES,
   isInGiftZone,
-  isInsideTreeSilhouette,
   SPECIAL_GIFT,
   STAR_POS,
 } from './scene/treeData';
@@ -53,10 +55,13 @@ function createInitialScene(): SceneState {
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ambientRef = useRef<RendererAmbientState | null>(null);
+  const parallaxRef = useRef<ParallaxController | null>(null);
   const transformRef = useRef<StageTransform>(computeStageTransform(400, 720));
 
   const [started, setStarted] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const [musicState, setMusicState] = useState<MusicPlaybackState>(() =>
+    soundEngine.getMusicState()
+  );
   const [letterOpen, setLetterOpen] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -85,7 +90,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const unsubscribeMusic = soundEngine.subscribeMusicState(setMusicState);
     return () => {
+      unsubscribeMusic();
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
@@ -107,6 +114,10 @@ export default function App() {
       typeof window !== 'undefined' &&
       window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const parallaxController = new ParallaxController(prefersReducedMotion);
+    parallaxController.start();
+    parallaxRef.current = parallaxController;
 
     let rafId = 0;
 
@@ -133,6 +144,9 @@ export default function App() {
     const frame = () => {
       const now = performance.now();
       const ambient = ambientRef.current!;
+      const targetParallax = parallaxController.getTarget();
+      ambient.parallax.targetX = targetParallax.x;
+      ambient.parallax.targetY = targetParallax.y;
       stepAmbient(ambient, sceneRef.current, now, prefersReducedMotion);
       renderChristmasScene(ctx, sceneRef.current, ambient, transformRef.current, now);
       rafId = window.requestAnimationFrame(frame);
@@ -144,19 +158,29 @@ export default function App() {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resizeCanvas);
       window.removeEventListener('orientationchange', resizeCanvas);
+      parallaxController.dispose();
+      parallaxRef.current = null;
     };
   }, []);
 
   const handleOpenGreetingCard = useCallback(() => {
     soundEngine.unlockAndStartMusic();
+    parallaxRef.current?.requestMobileSensorPermission();
     setStarted(true);
   }, []);
 
-  const handleToggleMute = useCallback(() => {
-    const nextMuted = !muted;
-    setMuted(nextMuted);
-    soundEngine.setMuted(nextMuted);
-  }, [muted]);
+  const handleSelectMusicTrack = useCallback(
+    (trackIndex: number) => {
+      const nextState = soundEngine.selectTrack(trackIndex);
+      const track = BACKGROUND_MUSIC_TRACKS[trackIndex];
+      if (nextState.isPlaying && track) {
+        showToast(`${track.label} läuft`);
+      } else {
+        showToast('Musik pausiert');
+      }
+    },
+    [showToast]
+  );
 
   const handleCycleGarland = useCallback(() => {
     const now = performance.now();
@@ -224,7 +248,13 @@ export default function App() {
       if (!canvas) return;
 
       const rect = canvas.getBoundingClientRect();
-      const { x, y } = clientToStage(e.clientX, e.clientY, rect, transformRef.current);
+      const { x, y } = clientToStage(
+        e.clientX,
+        e.clientY,
+        rect,
+        transformRef.current,
+        ambientRef.current?.parallax
+      );
       const now = performance.now();
       const currentScene = sceneRef.current;
 
@@ -303,10 +333,13 @@ export default function App() {
         activeTool === 'angel' ||
         activeTool === 'bow'
       ) {
-        if (!isInsideTreeSilhouette(x, y)) {
+        const branchHit = resolveTreeDecorationPoint(x, y);
+        if (!branchHit) {
           showToast('Tippe direkt auf den Weihnachtsbaum');
           return;
         }
+        const placeX = branchHit.x;
+        const placeY = branchHit.y;
 
         const id = `${activeTool}-${now}-${Math.random().toString(36).slice(2, 7)}`;
         let kind: PlacedOrnament['kind'] = activeTool === 'nature' ? 'pinecone' : activeTool;
@@ -364,8 +397,8 @@ export default function App() {
         const newOrnament: PlacedOrnament = {
           id,
           kind,
-          x,
-          y,
+          x: placeX,
+          y: placeY,
           color,
           accentColor,
           scale: 0.92 + Math.random() * 0.22,
@@ -382,7 +415,7 @@ export default function App() {
         setUndoStack((prev) => [...prev, { type: 'ornament', id }]);
 
         if (ambientRef.current) {
-          spawnSparkles(ambientRef.current, x, y, 6, now, '#fff1bd');
+          spawnSparkles(ambientRef.current, placeX, placeY, 6, now, '#fff1bd');
         }
         return;
       }
@@ -517,9 +550,9 @@ export default function App() {
         </div>
       )}
 
-      {/* Top-right floating action controls (Share/Camera & Speaker Mute) */}
+      {/* Top-right floating action controls (Share/Camera & 3 Music-Note Track Buttons) */}
       {started && (
-        <div className="pointer-events-none fixed top-0 right-0 z-30 flex items-center gap-2.5 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))]">
+        <div className="pointer-events-none fixed top-0 right-0 z-30 flex items-center gap-2 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))]">
           <button
             type="button"
             onClick={handleShareOrSave}
@@ -535,15 +568,48 @@ export default function App() {
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={handleToggleMute}
-            aria-label={muted ? 'Ton einschalten' : 'Ton stummschalten'}
-            title={muted ? 'Ton einschalten' : 'Ton stummschalten'}
-            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#0a172e]/78 border border-[#e7ca80]/28 text-[#f7ecd5] shadow-md backdrop-blur-md transition-transform duration-150 hover:bg-[#13264a]/88 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
+          <div
+            role="group"
+            aria-label="Hintergrundmusik auswählen"
+            className="pointer-events-auto flex h-11 items-center gap-0.5 rounded-full bg-[#0a172e]/78 border border-[#e7ca80]/28 p-[3px] shadow-md backdrop-blur-md"
           >
-            {muted ? <VolumeX className="h-5 w-5 text-[#c8d3e6]" /> : <Volume2 className="h-5 w-5" />}
-          </button>
+            {BACKGROUND_MUSIC_TRACKS.map((track, index) => {
+              const isActive = musicState.isPlaying && musicState.activeTrackIndex === index;
+              const NoteIcon = index === 0 ? Music2 : index === 1 ? Music : Music4;
+              return (
+                <button
+                  key={track.id}
+                  type="button"
+                  onClick={() => handleSelectMusicTrack(index)}
+                  aria-pressed={isActive}
+                  aria-label={
+                    isActive
+                      ? `${track.label} pausieren`
+                      : `${track.label} abspielen`
+                  }
+                  title={
+                    isActive
+                      ? `${track.label} pausieren`
+                      : `${track.label} abspielen`
+                  }
+                  className={`relative flex h-[38px] w-[38px] items-center justify-center rounded-full transition-all duration-200 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+                    isActive
+                      ? 'bg-[#e7ca80]/26 text-[#fff3ca] ring-1 ring-[#f2d27d]/80 shadow-[0_0_12px_rgba(242,210,125,0.35)]'
+                      : 'text-[#cfd9eb]/78 hover:bg-white/8 hover:text-[#f8f0df]'
+                  }`}
+                >
+                  <NoteIcon className="h-[17px] w-[17px] -translate-x-[2px] -translate-y-[1px]" />
+                  <span
+                    className={`absolute right-[6px] bottom-[5px] text-[9.5px] font-semibold leading-none tracking-tight ${
+                      isActive ? 'text-[#ffe8a3]' : 'text-[#cfd9eb]/80'
+                    }`}
+                  >
+                    {track.id}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 

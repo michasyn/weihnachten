@@ -48,6 +48,72 @@ export interface EffectParticle {
   color: string;
 }
 
+export interface ParallaxState {
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+}
+
+export interface ParallaxOffsets {
+  skyX: number;
+  skyY: number;
+  forestX: number;
+  forestY: number;
+  farSnowX: number;
+  farSnowY: number;
+  foregroundX: number;
+  foregroundY: number;
+  midSnowX: number;
+  midSnowY: number;
+  nearSnowX: number;
+  nearSnowY: number;
+}
+
+const ZERO_PARALLAX_OFFSETS: ParallaxOffsets = {
+  skyX: 0,
+  skyY: 0,
+  forestX: 0,
+  forestY: 0,
+  farSnowX: 0,
+  farSnowY: 0,
+  foregroundX: 0,
+  foregroundY: 0,
+  midSnowX: 0,
+  midSnowY: 0,
+  nearSnowX: 0,
+  nearSnowY: 0,
+};
+
+/**
+ * Computes monotonically ordered 2.5D depth offsets (in CSS screen pixels)
+ * from deep sky (-1.35) through horizon forest (-0.25), far snow (+0.38),
+ * foreground tree & snow meadow (+1.0), to near snow (+2.7).
+ */
+export function computeParallaxLayerOffsets(
+  parallax: ParallaxState,
+  scale: number
+): ParallaxOffsets {
+  const pScale = Math.max(0.75, Math.min(1.3, scale));
+  const unitX = parallax.x * 11 * pScale;
+  const unitY = parallax.y * 6.5 * pScale;
+
+  return {
+    skyX: -unitX * 1.35,
+    skyY: -unitY * 1.2,
+    forestX: -unitX * 0.25,
+    forestY: -unitY * 0.25,
+    farSnowX: unitX * 0.38,
+    farSnowY: unitY * 0.35,
+    foregroundX: unitX * 1.0,
+    foregroundY: unitY * 0.95,
+    midSnowX: unitX * 1.8,
+    midSnowY: unitY * 1.55,
+    nearSnowX: unitX * 2.7,
+    nearSnowY: unitY * 2.3,
+  };
+}
+
 export interface RendererAmbientState {
   snow: FluffySnowFlake[];
   snowAtlas: FluffySnowAtlas;
@@ -55,6 +121,7 @@ export interface RendererAmbientState {
   backdropCache: PainterlyBackdropCache | null;
   particles: EffectParticle[];
   warmth: number;
+  parallax: ParallaxState;
   lastFrameTime: number;
 }
 
@@ -66,6 +133,7 @@ export function createAmbientState(): RendererAmbientState {
     backdropCache: null,
     particles: [],
     warmth: 0,
+    parallax: { x: 0, y: 0, targetX: 0, targetY: 0 },
     lastFrameTime: performance.now(),
   };
 }
@@ -140,13 +208,17 @@ export function clientToStage(
   clientX: number,
   clientY: number,
   rect: DOMRect,
-  transform: StageTransform
+  transform: StageTransform,
+  parallax?: ParallaxState
 ): { x: number; y: number } {
   const localX = clientX - rect.left;
   const localY = clientY - rect.top;
+  const fgShift = parallax
+    ? computeParallaxLayerOffsets(parallax, transform.scale)
+    : ZERO_PARALLAX_OFFSETS;
   return {
-    x: (localX - transform.offsetX) / transform.scale,
-    y: (localY - transform.offsetY) / transform.scale,
+    x: (localX - transform.offsetX - fgShift.foregroundX) / transform.scale,
+    y: (localY - transform.offsetY - fgShift.foregroundY) / transform.scale,
   };
 }
 
@@ -168,6 +240,13 @@ export function stepAmbient(
   const targetWarmth = computeTargetWarmth(scene);
   const lerpRate = Math.min(1, dt * 3.8);
   ambient.warmth += (targetWarmth - ambient.warmth) * lerpRate;
+
+  // Silky exponential low-pass damping for 3D tilt/mouse parallax
+  const targetPX = reducedMotion ? 0 : ambient.parallax.targetX;
+  const targetPY = reducedMotion ? 0 : ambient.parallax.targetY;
+  const parallaxLerp = 1 - Math.exp(-dt * 7.2);
+  ambient.parallax.x += (targetPX - ambient.parallax.x) * parallaxLerp;
+  ambient.parallax.y += (targetPY - ambient.parallax.y) * parallaxLerp;
 
   const snowMultiplier = reducedMotion ? 0.25 : 1;
   for (const flake of ambient.snow) {
@@ -218,12 +297,25 @@ export function renderChristmasScene(
 
   // Compute virtual ground horizon in screen pixels
   const horizonY = offsetY + 515 * scale;
-  const treeCenterScreenX = offsetX + TREE_CENTER_X * scale;
   const snowBaseY = offsetY + 565 * scale;
 
-  // 1. Painterly midnight-to-cobalt sky, dappled brushwork frame, frosted horizon pines & blue snow ribbons
+  // Monotonic 2.5D depth offsets (strictly zeroed for centered high-res PNG export)
+  const p = useDirectBackdrop
+    ? ZERO_PARALLAX_OFFSETS
+    : computeParallaxLayerOffsets(ambient.parallax, scale);
+
+  const treeCenterScreenX = offsetX + TREE_CENTER_X * scale + p.foregroundX;
+  const shiftedSnowBaseY = snowBaseY + p.foregroundY;
+
+  const moonX = Math.max(width * 0.17, Math.min(width * 0.30, offsetX + 68 * scale)) + p.skyX;
+  const moonY = Math.max(height * 0.12, offsetY + 114 * scale) + p.skyY;
+  const moonRadius = Math.max(20, 26 * scale);
+
   if (useDirectBackdrop) {
+    // Direct unshifted composite for crisp 1080x1920 PNG export
     paintStaticPainterlyBackdrop(ctx, width, height, horizonY, snowBaseY, scale);
+    drawPainterlyStars(ctx, ambient.skyStars, width, height, scale, t, 0, 0, 0, 0, 'all');
+    drawPainterlyCrescentMoon(ctx, moonX, moonY, moonRadius, t);
   } else {
     ambient.backdropCache = getOrBuildPainterlyBackdrop(
       ambient.backdropCache,
@@ -233,29 +325,81 @@ export function renderChristmasScene(
       snowBaseY,
       scale
     );
-    ctx.drawImage(ambient.backdropCache.canvas, 0, 0, width, height);
+    const cache = ambient.backdropCache;
+    const fullW = cache.width + cache.bleedX * 2;
+    const fullH = cache.height + cache.bleedY * 2;
+
+    // 1. Deepest plane: Painterly midnight-cobalt sky + dappled brushwork frame
+    ctx.drawImage(
+      cache.skyCanvas,
+      -cache.bleedX + p.skyX,
+      -cache.bleedY + p.skyY,
+      fullW,
+      fullH
+    );
+
+    // 2. Sky stars & diamond star flares (locked to the deep sky plane)
+    drawPainterlyStars(ctx, ambient.skyStars, width, height, scale, t, p.skyX, p.skyY, 0, 0, 'sky');
+
+    // 3. Glowing pulsing crescent moon (locked to the deep sky plane)
+    drawPainterlyCrescentMoon(ctx, moonX, moonY, moonRadius, t);
+
+    // 4. Mid-far plane: Impressionistic frosted evergreen forest along the horizon
+    ctx.drawImage(
+      cache.forestCanvas,
+      -cache.bleedX + p.forestX,
+      -cache.bleedY + p.forestY,
+      fullW,
+      fullH
+    );
+
+    // 5. Far fluffy snow layer drifting softly between the distant pine forest & Christmas tree
+    drawFluffySnowLayer(
+      ctx,
+      ambient.snow,
+      ambient.snowAtlas,
+      0,
+      width,
+      height,
+      scale,
+      t,
+      p.farSnowX,
+      p.farSnowY
+    );
+
+    // 6. Foreground ground plane: Layered sweeping blue snow meadow + snow glints
+    ctx.drawImage(
+      cache.snowCanvas,
+      -cache.bleedX + p.foregroundX,
+      -cache.bleedY + p.foregroundY,
+      fullW,
+      fullH
+    );
+    drawPainterlyStars(
+      ctx,
+      ambient.skyStars,
+      width,
+      height,
+      scale,
+      t,
+      0,
+      0,
+      p.foregroundX,
+      p.foregroundY,
+      'snow'
+    );
   }
 
-  // 2. Sparkling stars (tiny crisp 5-point stars + radiant multi-ray diamond flares + snow glints)
-  drawPainterlyStars(ctx, ambient.skyStars, width, height, scale, t);
-
-  // 3. Glowing icy-silver crescent moon in upper-left sky (mirroring reference illustration)
-  const moonX = Math.max(width * 0.17, Math.min(width * 0.30, offsetX + 68 * scale));
-  const moonY = Math.max(height * 0.12, offsetY + 114 * scale);
-  const moonRadius = Math.max(20, 26 * scale);
-  drawPainterlyCrescentMoon(ctx, moonX, moonY, moonRadius, t);
-
-  // 4. Localized warm candlelight glow ONLY on the immediate snow directly under the tree
-  //    so the deep midnight-cobalt winter background preserves strong warm-vs-cool contrast
+  // 7. Localized warm candlelight glow ONLY on the immediate snow directly under the tree
   if (warmth > 0.01) {
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
     const snowGlow = ctx.createRadialGradient(
       treeCenterScreenX,
-      snowBaseY + 20 * scale,
+      shiftedSnowBaseY + 20 * scale,
       8 * scale,
       treeCenterScreenX,
-      snowBaseY + 22 * scale,
+      shiftedSnowBaseY + 22 * scale,
       165 * scale
     );
     snowGlow.addColorStop(0, `rgba(255, 206, 118, ${(warmth * 0.34).toFixed(3)})`);
@@ -265,7 +409,7 @@ export function renderChristmasScene(
     ctx.beginPath();
     ctx.ellipse(
       treeCenterScreenX,
-      snowBaseY + 20 * scale,
+      shiftedSnowBaseY + 20 * scale,
       172 * scale,
       62 * scale,
       0,
@@ -276,56 +420,80 @@ export function renderChristmasScene(
     ctx.restore();
   }
 
-  // 5. Far fluffy snow layer (drifting softly behind tree)
-  drawFluffySnowLayer(ctx, ambient.snow, ambient.snowAtlas, 0, width, height, scale, t);
+  if (useDirectBackdrop) {
+    // Far fluffy snow layer behind tree for PNG export
+    drawFluffySnowLayer(ctx, ambient.snow, ambient.snowAtlas, 0, width, height, scale, t, 0, 0);
+  }
 
-  // Switch into normalized virtual tree stage coordinates
+  // Switch into normalized virtual tree stage coordinates (anchored to foreground depth plane)
   ctx.save();
-  ctx.translate(offsetX, offsetY);
+  ctx.translate(offsetX + p.foregroundX, offsetY + p.foregroundY);
   ctx.scale(scale, scale);
 
-  // 6. Focused warm golden aura strictly framing the lit tree for dramatic cool-blue contrast
+  // 8. Focused warm golden aura strictly framing the lit tree for dramatic cool-blue contrast
   if (warmth > 0.01) {
     drawTreeAmbientGlow(ctx, warmth, t);
   }
 
-  // 7. Soft grounding snow shadow beneath the rounded evergreen hem
+  // 9. Soft grounding snow shadow beneath the rounded evergreen hem
   drawTreeSnowShadow(ctx, warmth);
 
-  // 8. Lush multi-tiered Christmas tree
+  // 10. Lush multi-tiered Christmas tree
   drawChristmasTreeFoliage(ctx, warmth);
 
-  // 9. Draped garlands (if active)
+  // 11. Draped garlands (if active)
   if (scene.garlandStyle > 0) {
     drawGarlands(ctx, scene.garlandStyle, scene.garlandChangedAt, now, warmth, t);
   }
 
-  // 10. Placed tree ornaments (baubles, angels, bows)
+  // 12. Placed tree ornaments (baubles, nature, angels, bows)
   for (const ornament of scene.ornaments) {
     drawOrnament(ctx, ornament, scene, warmth, now);
   }
 
-  // 11. 12 Fixed Candles + local golden light pools
+  // 13. 12 Fixed Candles + local golden light pools
   for (const candle of scene.candles) {
     drawCandle(ctx, candle, now, t);
   }
 
-  // 12. Treetop Star
+  // 14. Treetop Star
   drawTreetopStar(ctx, scene.starLit, scene.starChangedAt, now, t);
 
-  // 13. Gifts under the tree (user gifts + special heirloom greeting gift sorted by depth)
+  // 15. Gifts under the tree (user gifts + special heirloom greeting gift sorted by depth)
   drawAllGifts(ctx, scene.gifts, warmth, now, t, scene.greetingOpened);
 
-  // 14. Sparkles & candle blow-out smoke
+  // 16. Sparkles & candle blow-out smoke
   drawEffectParticles(ctx, ambient.particles, now);
 
   ctx.restore(); // exit virtual stage coordinates
 
-  // 15. Mid & foreground soft fluffy snow tufts with gentle shimmer
-  drawFluffySnowLayer(ctx, ambient.snow, ambient.snowAtlas, 1, width, height, scale, t);
-  drawFluffySnowLayer(ctx, ambient.snow, ambient.snowAtlas, 2, width, height, scale, t);
+  // 17. Mid & foreground soft fluffy snow tufts sweeping closest to the glass
+  drawFluffySnowLayer(
+    ctx,
+    ambient.snow,
+    ambient.snowAtlas,
+    1,
+    width,
+    height,
+    scale,
+    t,
+    p.midSnowX,
+    p.midSnowY
+  );
+  drawFluffySnowLayer(
+    ctx,
+    ambient.snow,
+    ambient.snowAtlas,
+    2,
+    width,
+    height,
+    scale,
+    t,
+    p.nearSnowX,
+    p.nearSnowY
+  );
 
-  // 16. Subtle cool midnight vignette framing the outer corners
+  // 18. Subtle cool midnight vignette framing the outer corners
   drawSubtleVignette(ctx, width, height);
 
   ctx.restore();
@@ -1658,6 +1826,7 @@ export async function exportSceneToPngBlob(
   const exportAmbient: RendererAmbientState = {
     ...ambient,
     warmth: computeTargetWarmth(scene),
+    parallax: { x: 0, y: 0, targetX: 0, targetY: 0 },
   };
 
   renderChristmasScene(ctx, scene, exportAmbient, transform, performance.now(), true);

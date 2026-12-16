@@ -1,20 +1,33 @@
-import { BACKGROUND_MUSIC_SRC } from '../greetingConfig';
+import { BACKGROUND_MUSIC_TRACKS } from '../greetingConfig';
+
+export interface MusicPlaybackState {
+  activeTrackIndex: number;
+  isPlaying: boolean;
+}
+
+type MusicStateListener = (state: MusicPlaybackState) => void;
 
 /**
- * Web Audio API Sound Engine + Background Music Controller
- * - Loads ./music.mp3 as a seamless loop with gentle fade-in on first user tap
+ * Web Audio API Sound Engine + Multi-Track Background Music Controller
+ * - Plays all three Christmas MP3s in a seamless continuous loop (1 -> 2 -> 3 -> 1)
+ * - Uses reduced background volume (including via Web Audio GainNode so iOS Safari respects it)
  * - Synthesizes warm, crystalline Celesta chimes, candle puffs, star arpeggio,
  *   and subtle holiday ornament sounds without requiring additional audio files.
  */
 class ChristmasSoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private musicGain: GainNode | null = null;
+  private musicSource: MediaElementAudioSourceNode | null = null;
   private musicEl: HTMLAudioElement | null = null;
   private musicFadeRaf: number | null = null;
   private musicVolume = 0;
-  private readonly targetMusicVolume = 0.42;
-  private muted = false;
-  private musicStarted = false;
+  /** Gently reduced background music volume so interactive chimes shine above it */
+  private readonly targetMusicVolume = 0.18;
+  private activeTrackIndex = 0;
+  private isMusicPlaying = false;
+  private playbackToken = 0;
+  private listeners = new Set<MusicStateListener>();
   private noiseBuffer: AudioBuffer | null = null;
 
   private ensureContext(): AudioContext | null {
@@ -26,13 +39,72 @@ class ChristmasSoundEngine {
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.9;
+      this.masterGain.gain.value = 0.9;
       this.masterGain.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  private ensureMusicElement(): HTMLAudioElement | null {
+    if (typeof window === 'undefined') return null;
+    if (!this.musicEl) {
+      const audio = new Audio();
+      audio.loop = false;
+      audio.preload = 'auto';
+      audio.setAttribute('playsinline', '');
+      audio.addEventListener('ended', this.handleTrackEnded);
+      this.musicEl = audio;
+    }
+
+    // Route through Web Audio GainNode when available so reduced volume works on iOS Safari too
+    const ctx = this.ensureContext();
+    if (ctx && !this.musicSource && this.musicEl) {
+      try {
+        this.musicSource = ctx.createMediaElementSource(this.musicEl);
+        this.musicGain = ctx.createGain();
+        this.musicGain.gain.value = this.musicVolume;
+        this.musicSource.connect(this.musicGain);
+        this.musicGain.connect(ctx.destination);
+        this.musicEl.volume = 1;
+      } catch {
+        // Fallback to direct HTMLAudioElement volume control
+        this.musicSource = null;
+        this.musicGain = null;
+      }
+    }
+
+    return this.musicEl;
+  }
+
+  private handleTrackEnded = (): void => {
+    if (!this.isMusicPlaying || BACKGROUND_MUSIC_TRACKS.length === 0) return;
+    const nextIndex = (this.activeTrackIndex + 1) % BACKGROUND_MUSIC_TRACKS.length;
+    this.startTrackAtIndex(nextIndex, 600);
+  };
+
+  private notifyListeners(): void {
+    const snapshot = this.getMusicState();
+    this.listeners.forEach((listener) => {
+      listener(snapshot);
+    });
+  }
+
+  public getMusicState(): MusicPlaybackState {
+    return {
+      activeTrackIndex: this.activeTrackIndex,
+      isPlaying: this.isMusicPlaying,
+    };
+  }
+
+  public subscribeMusicState(listener: MusicStateListener): () => void {
+    this.listeners.add(listener);
+    listener(this.getMusicState());
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
   private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -54,34 +126,98 @@ class ChristmasSoundEngine {
     this.ensureContext();
     this.playWelcomeChord();
 
-    if (this.musicStarted) return;
-    this.musicStarted = true;
+    if (this.isMusicPlaying) return;
+    this.startTrackAtIndex(this.activeTrackIndex, 2200);
+  }
+
+  /**
+   * Selects one of the 3 tracks:
+   * - If the tapped track is already playing, smoothly pauses background music.
+   * - Otherwise immediately starts the endless sequential loop from that track.
+   */
+  public selectTrack(trackIndex: number): MusicPlaybackState {
+    this.ensureContext();
+    const clampedIndex =
+      ((trackIndex % BACKGROUND_MUSIC_TRACKS.length) + BACKGROUND_MUSIC_TRACKS.length) %
+      BACKGROUND_MUSIC_TRACKS.length;
+
+    if (this.isMusicPlaying && this.activeTrackIndex === clampedIndex) {
+      this.pauseMusic();
+      return this.getMusicState();
+    }
+
+    this.startTrackAtIndex(clampedIndex, 650);
+    return this.getMusicState();
+  }
+
+  private pauseMusic(): void {
+    this.playbackToken += 1;
+    const token = this.playbackToken;
+    this.isMusicPlaying = false;
+    this.notifyListeners();
+
+    this.fadeMusicTo(0, 260, () => {
+      if (this.playbackToken !== token) return;
+      if (this.musicEl) {
+        this.musicEl.pause();
+      }
+    });
+  }
+
+  private startTrackAtIndex(trackIndex: number, fadeInMs: number): void {
+    const track = BACKGROUND_MUSIC_TRACKS[trackIndex];
+    if (!track) return;
+
+    const audio = this.ensureMusicElement();
+    if (!audio) return;
+
+    this.playbackToken += 1;
+    const token = this.playbackToken;
+    this.activeTrackIndex = trackIndex;
+    this.isMusicPlaying = true;
+    this.notifyListeners();
 
     try {
-      const audio = new Audio(BACKGROUND_MUSIC_SRC);
-      audio.loop = true;
-      audio.preload = 'auto';
-      audio.volume = 0;
-      this.musicEl = audio;
+      this.applyMusicGain(0);
+      audio.src = track.src;
+      audio.currentTime = 0;
 
       const playPromise = audio.play();
       if (playPromise && typeof playPromise.then === 'function') {
         playPromise
           .then(() => {
-            if (!this.muted) {
-              this.fadeMusicTo(this.targetMusicVolume, 2600);
-            }
+            if (this.playbackToken !== token || !this.isMusicPlaying) return;
+            this.fadeMusicTo(this.targetMusicVolume, fadeInMs);
           })
           .catch(() => {
-            // Gracefully ignore if ./music.mp3 is not yet placed in public/ or autoplay blocked
+            if (this.playbackToken !== token) return;
+            this.isMusicPlaying = false;
+            this.notifyListeners();
           });
+      } else {
+        this.fadeMusicTo(this.targetMusicVolume, fadeInMs);
       }
     } catch {
-      // Ignore audio element errors gracefully
+      this.isMusicPlaying = false;
+      this.notifyListeners();
     }
   }
 
-  private fadeMusicTo(target: number, durationMs: number): void {
+  private applyMusicGain(vol: number): void {
+    const clamped = Math.max(0, Math.min(1, vol));
+    this.musicVolume = clamped;
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setValueAtTime(clamped, this.ctx.currentTime);
+    } else if (this.musicEl) {
+      try {
+        this.musicEl.volume = clamped;
+      } catch {
+        // Some mobile browsers treat HTMLAudioElement.volume as read-only
+      }
+    }
+  }
+
+  private fadeMusicTo(target: number, durationMs: number, onComplete?: () => void): void {
     if (!this.musicEl) return;
     if (this.musicFadeRaf !== null) {
       cancelAnimationFrame(this.musicFadeRaf);
@@ -97,46 +233,17 @@ class ChristmasSoundEngine {
       const t = Math.min(1, elapsed / Math.max(1, durationMs));
       // Smooth ease-out curve
       const eased = 1 - Math.pow(1 - t, 3);
-      this.musicVolume = startVol + (target - startVol) * eased;
-      try {
-        this.musicEl.volume = Math.max(0, Math.min(1, this.musicVolume));
-      } catch {
-        // Some mobile browsers treat volume as read-only; mute property still handles silence
-      }
+      this.applyMusicGain(startVol + (target - startVol) * eased);
+
       if (t < 1) {
         this.musicFadeRaf = requestAnimationFrame(step);
       } else {
         this.musicFadeRaf = null;
+        onComplete?.();
       }
     };
 
     this.musicFadeRaf = requestAnimationFrame(step);
-  }
-
-  public setMuted(mute: boolean): void {
-    this.muted = mute;
-
-    if (this.masterGain && this.ctx) {
-      const now = this.ctx.currentTime;
-      this.masterGain.gain.cancelScheduledValues(now);
-      this.masterGain.gain.setTargetAtTime(mute ? 0 : 0.9, now, 0.04);
-    }
-
-    if (this.musicEl) {
-      this.musicEl.muted = mute;
-      if (mute) {
-        this.fadeMusicTo(0, 260);
-      } else {
-        if (this.musicEl.paused && this.musicStarted) {
-          this.musicEl.play().catch(() => {});
-        }
-        this.fadeMusicTo(this.targetMusicVolume, 700);
-      }
-    }
-  }
-
-  public isMuted(): boolean {
-    return this.muted;
   }
 
   /**
@@ -148,7 +255,6 @@ class ChristmasSoundEngine {
     gainPeak = 0.18,
     duration = 1.65
   ): void {
-    if (this.muted) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
 
@@ -210,7 +316,6 @@ class ChristmasSoundEngine {
 
   /** Soft airy puff when blowing out a candle */
   public playCandleBlowOut(): void {
-    if (this.muted) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
 
@@ -324,7 +429,6 @@ class ChristmasSoundEngine {
   }
 
   private playSoftRustle(gainPeak: number, duration: number, centerFreq: number): void {
-    if (this.muted) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
 
