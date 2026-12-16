@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, Check, Music, Music2, Music4, RotateCcw, Trash2 } from 'lucide-react';
+import { Camera, Check, Maximize, Minimize, Music, Music2, Music4, RotateCcw, Trash2 } from 'lucide-react';
 import { MusicPlaybackState, soundEngine } from './audio/soundEngine';
 import { BACKGROUND_MUSIC_TRACKS } from './greetingConfig';
 import { DecorationBar } from './components/DecorationBar';
@@ -51,6 +51,21 @@ const SHOOTING_STAR_WISHES = [
   'Möge dein Wunsch in Erfüllung gehen',
 ];
 
+type FullscreenDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+};
+
+type FullscreenElement = HTMLElement & {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+};
+
+function getNativeFullscreenElement(): Element | null {
+  if (typeof document === 'undefined') return null;
+  const doc = document as FullscreenDocument;
+  return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+}
+
 function createInitialScene(): SceneState {
   return {
     candles: createInitialCandles(),
@@ -79,6 +94,10 @@ export default function App() {
   const [letterOpen, setLetterOpen] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(() =>
+    Boolean(getNativeFullscreenElement())
+  );
+  const [immersiveFallback, setImmersiveFallback] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const [activeTool, setActiveTool] = useState<DecorationTool>(null);
@@ -87,11 +106,14 @@ export default function App() {
   const [scene, setScene] = useState<SceneState>(createInitialScene);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
 
-  // Mirror latest scene & started state into refs for zero-overhead 60fps Canvas loop
+  // Mirror latest scene & started state into refs for zero-overhead Canvas loop
   const sceneRef = useRef<SceneState>(scene);
   sceneRef.current = scene;
   const startedRef = useRef<boolean>(started);
   startedRef.current = started;
+  const immersiveFallbackRef = useRef<boolean>(immersiveFallback);
+  immersiveFallbackRef.current = immersiveFallback;
+  const resizeCanvasRef = useRef<(() => void) | null>(null);
 
   // Track festive discovery secrets so each unfolds cleanly at the right moment
   const allLightsSecretRef = useRef(false);
@@ -220,12 +242,13 @@ export default function App() {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       // Reserve bottom space for the slim decoration bar on portrait & desktop
-      const bottomReserve = height < 660 ? 74 : 84;
+      const bottomReserve = immersiveFallbackRef.current ? 16 : height < 660 ? 74 : 84;
       const topReserve = 14;
       transformRef.current = computeStageTransform(width, height, bottomReserve, topReserve);
       needsImmediateRender = true;
     };
 
+    resizeCanvasRef.current = resizeCanvas;
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
     window.addEventListener('orientationchange', resizeCanvas);
@@ -283,10 +306,83 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', resizeCanvas);
       window.removeEventListener('orientationchange', resizeCanvas);
+      resizeCanvasRef.current = null;
       parallaxController.dispose();
       parallaxRef.current = null;
     };
   }, []);
+
+  // Keep fullscreen state synced with native browser transitions & Escape in fallback mode
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const nativeActive = Boolean(getNativeFullscreenElement());
+      setIsNativeFullscreen(nativeActive);
+      if (nativeActive) {
+        setImmersiveFallback(false);
+      }
+      window.requestAnimationFrame(() => resizeCanvasRef.current?.());
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && immersiveFallbackRef.current) {
+        setImmersiveFallback(false);
+      }
+    };
+
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
+  useEffect(() => {
+    resizeCanvasRef.current?.();
+  }, [immersiveFallback]);
+
+  const isFullscreen = isNativeFullscreen || immersiveFallback;
+
+  const handleToggleFullscreen = useCallback(async () => {
+    const doc = document as FullscreenDocument;
+    const root = document.documentElement as FullscreenElement;
+
+    if (immersiveFallbackRef.current) {
+      setImmersiveFallback(false);
+      return;
+    }
+
+    if (getNativeFullscreenElement()) {
+      try {
+        if (typeof doc.exitFullscreen === 'function') {
+          await doc.exitFullscreen();
+        } else if (typeof doc.webkitExitFullscreen === 'function') {
+          await doc.webkitExitFullscreen();
+        }
+      } catch {
+        // Ignore browser exit errors
+      }
+      return;
+    }
+
+    try {
+      if (typeof root.requestFullscreen === 'function') {
+        await root.requestFullscreen();
+        return;
+      }
+      if (typeof root.webkitRequestFullscreen === 'function') {
+        await root.webkitRequestFullscreen();
+        return;
+      }
+    } catch {
+      // Fall back to clean full-canvas view when native fullscreen is unavailable (e.g. iOS Safari)
+    }
+
+    setImmersiveFallback(true);
+    showToast('Vollbild-Ansicht aktiviert');
+  }, [showToast]);
 
   const handleOpenGreetingCard = useCallback(() => {
     soundEngine.unlockAndStartMusic();
@@ -732,35 +828,58 @@ export default function App() {
         className="block h-full w-full touch-none cursor-pointer"
       />
 
-      {/* Top-left floating action controls (Undo & Reset, symmetrically matching top-right) */}
+      {/* Top-left floating action controls (Undo, Reset & Fullscreen) */}
       {started && (
-        <div className="pointer-events-none fixed top-0 left-0 z-30 flex items-center gap-2.5 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pl-[max(0.75rem,env(safe-area-inset-left))]">
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={undoStack.length === 0}
-            aria-label="Rückgängig"
-            title="Rückgängig"
-            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#0a172e]/78 border border-[#e7ca80]/28 text-[#f7ecd5] shadow-md backdrop-blur-md transition-all duration-150 hover:bg-[#13264a]/88 active:scale-95 disabled:opacity-35 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
-          >
-            <RotateCcw className="h-[19px] w-[19px]" />
-          </button>
+        <div className="pointer-events-none fixed top-0 left-0 z-30 flex items-center gap-2 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pl-[max(0.75rem,env(safe-area-inset-left))]">
+          {!immersiveFallback && (
+            <>
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={undoStack.length === 0}
+                aria-label="Rückgängig"
+                title="Rückgängig"
+                className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#0a172e]/78 border border-[#e7ca80]/28 text-[#f7ecd5] shadow-md backdrop-blur-md transition-all duration-150 hover:bg-[#13264a]/88 active:scale-95 disabled:opacity-35 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
+              >
+                <RotateCcw className="h-[19px] w-[19px]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setResetConfirmOpen(true)}
+                disabled={!hasResettableState}
+                aria-label="Alles zurücksetzen"
+                title="Alles zurücksetzen"
+                className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#0a172e]/78 border border-[#e7ca80]/28 text-[#f7ecd5] shadow-md backdrop-blur-md transition-all duration-150 hover:bg-[#13264a]/88 active:scale-95 disabled:opacity-35 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
+              >
+                <Trash2 className="h-[19px] w-[19px]" />
+              </button>
+            </>
+          )}
 
           <button
             type="button"
-            onClick={() => setResetConfirmOpen(true)}
-            disabled={!hasResettableState}
-            aria-label="Alles zurücksetzen"
-            title="Alles zurücksetzen"
-            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#0a172e]/78 border border-[#e7ca80]/28 text-[#f7ecd5] shadow-md backdrop-blur-md transition-all duration-150 hover:bg-[#13264a]/88 active:scale-95 disabled:opacity-35 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
+            onClick={handleToggleFullscreen}
+            aria-pressed={isFullscreen}
+            aria-label={isFullscreen ? 'Vollbildmodus beenden' : 'Vollbildmodus aktivieren'}
+            title={isFullscreen ? 'Vollbildmodus beenden' : 'Vollbildmodus aktivieren'}
+            className={`pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full border shadow-md backdrop-blur-md transition-all duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+              isFullscreen
+                ? 'bg-[#e7ca80]/22 border-[#f2d27d]/65 text-[#fff3ca] shadow-[0_0_12px_rgba(242,210,125,0.3)] hover:bg-[#e7ca80]/30'
+                : 'bg-[#0a172e]/78 border-[#e7ca80]/28 text-[#f7ecd5] hover:bg-[#13264a]/88'
+            }`}
           >
-            <Trash2 className="h-[19px] w-[19px]" />
+            {isFullscreen ? (
+              <Minimize className="h-[19px] w-[19px]" />
+            ) : (
+              <Maximize className="h-[19px] w-[19px]" />
+            )}
           </button>
         </div>
       )}
 
       {/* Top-right floating action controls (Share/Camera & 3 Music-Note Track Buttons) */}
-      {started && (
+      {started && !immersiveFallback && (
         <div className="pointer-events-none fixed top-0 right-0 z-30 flex items-center gap-2 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))]">
           <button
             type="button"
@@ -834,7 +953,7 @@ export default function App() {
       )}
 
       {/* Slim Bottom Decoration Toolbar */}
-      {started && (
+      {started && !immersiveFallback && (
         <DecorationBar
           activeTool={activeTool}
           baublePalette={baublePalette}
