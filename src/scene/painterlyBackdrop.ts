@@ -32,6 +32,8 @@ export interface FluffySnowFlake {
   alpha: number;
   layer: 0 | 1 | 2;
   spriteIdx: number;
+  /** 0 for always-visible base snow; >0 for staggered extra flakes revealed during intensified snowfall */
+  intensityThreshold: number;
 }
 
 export interface PainterlyBackdropCache {
@@ -137,14 +139,33 @@ export function createFluffySnow(): FluffySnowFlake[] {
   const rand = mulberry32(991225);
   const flakes: FluffySnowFlake[] = [];
 
-  for (let i = 0; i < 118; i++) {
-    const layer = (i < 48 ? 0 : i < 92 ? 1 : 2) as 0 | 1 | 2;
+  const baseCount = 118;
+  const extraCount = 190;
+  const totalCount = baseCount + extraCount;
+
+  for (let i = 0; i < totalCount; i++) {
+    const isExtra = i >= baseCount;
+    const localIdx = isExtra ? i - baseCount : i;
+    const layer = (
+      isExtra
+        ? localIdx < 78
+          ? 0
+          : localIdx < 146
+            ? 1
+            : 2
+        : i < 48
+          ? 0
+          : i < 92
+            ? 1
+            : 2
+    ) as 0 | 1 | 2;
+
     const size =
       layer === 0
-        ? 4.2 + rand() * 3.4
+        ? 4.2 + rand() * 3.5
         : layer === 1
-          ? 7.5 + rand() * 4.8
-          : 12.5 + rand() * 6.5;
+          ? 7.4 + rand() * 5.0
+          : 12.2 + rand() * 6.8;
 
     flakes.push({
       nx: rand(),
@@ -169,6 +190,7 @@ export function createFluffySnow(): FluffySnowFlake[] {
             : 0.55 + rand() * 0.28,
       layer,
       spriteIdx: i % 5,
+      intensityThreshold: isExtra ? 0.03 + rand() * 0.82 : 0,
     });
   }
 
@@ -686,11 +708,14 @@ export function drawPainterlyCrescentMoon(
   x: number,
   y: number,
   radius: number,
-  t: number
+  t: number,
+  flashBoost = 0
 ): void {
-  // Smooth, slow organic breathing pulse (0..1)
+  // Smooth, slow organic breathing pulse (0..1) + optional brief ice-blue touch flash
   const rawWave = 0.5 + 0.5 * Math.sin(t * 0.5);
-  const pulse = rawWave * rawWave * (3 - 2 * rawWave);
+  const basePulse = rawWave * rawWave * (3 - 2 * rawWave);
+  const flash = Math.max(0, Math.min(1, flashBoost));
+  const pulse = Math.min(1.65, basePulse + flash * 0.95);
   const subtleShimmer = 0.5 + 0.5 * Math.sin(t * 0.93 + 0.8);
 
   ctx.save();
@@ -698,7 +723,7 @@ export function drawPainterlyCrescentMoon(
   // 1. Wide pulsing icy-azure lunar corona
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
-  const outerHaloR = Math.max(6, radius * (3.6 + pulse * 2.25));
+  const outerHaloR = Math.max(6, radius * (3.6 + pulse * 2.25 + flash * 1.1));
   const halo = ctx.createRadialGradient(
     x - radius * 0.22,
     y,
@@ -707,9 +732,9 @@ export function drawPainterlyCrescentMoon(
     y,
     outerHaloR
   );
-  halo.addColorStop(0, `rgba(205, 246, 255, ${(0.24 + pulse * 0.34).toFixed(3)})`);
-  halo.addColorStop(0.28, `rgba(116, 214, 255, ${(0.12 + pulse * 0.22).toFixed(3)})`);
-  halo.addColorStop(0.62, `rgba(60, 148, 236, ${(0.04 + pulse * 0.09).toFixed(3)})`);
+  halo.addColorStop(0, `rgba(205, 246, 255, ${Math.min(0.92, 0.24 + pulse * 0.34).toFixed(3)})`);
+  halo.addColorStop(0.28, `rgba(116, 214, 255, ${Math.min(0.75, 0.12 + pulse * 0.22 + flash * 0.16).toFixed(3)})`);
+  halo.addColorStop(0.62, `rgba(60, 148, 236, ${Math.min(0.42, 0.04 + pulse * 0.09 + flash * 0.12).toFixed(3)})`);
   halo.addColorStop(1, 'rgba(30, 90, 180, 0)');
   ctx.fillStyle = halo;
   ctx.beginPath();
@@ -717,7 +742,7 @@ export function drawPainterlyCrescentMoon(
   ctx.fill();
 
   // 2. Intense inner silver-cyan pulse bloom hugging the crescent
-  const innerHaloR = Math.max(4, radius * (1.55 + pulse * 0.95));
+  const innerHaloR = Math.max(4, radius * (1.55 + pulse * 0.95 + flash * 0.55));
   const innerHalo = ctx.createRadialGradient(
     x - radius * 0.32,
     y,
@@ -726,13 +751,23 @@ export function drawPainterlyCrescentMoon(
     y,
     innerHaloR
   );
-  innerHalo.addColorStop(0, `rgba(245, 253, 255, ${(0.34 + pulse * 0.44).toFixed(3)})`);
-  innerHalo.addColorStop(0.45, `rgba(148, 232, 255, ${(0.18 + pulse * 0.28).toFixed(3)})`);
+  innerHalo.addColorStop(0, `rgba(245, 253, 255, ${Math.min(0.98, 0.34 + pulse * 0.44).toFixed(3)})`);
+  innerHalo.addColorStop(0.45, `rgba(148, 232, 255, ${Math.min(0.84, 0.18 + pulse * 0.28 + flash * 0.18).toFixed(3)})`);
   innerHalo.addColorStop(1, 'rgba(110, 205, 255, 0)');
   ctx.fillStyle = innerHalo;
   ctx.beginPath();
   ctx.arc(x - radius * 0.22, y, innerHaloR, 0, Math.PI * 2);
   ctx.fill();
+
+  // 2b. Brief crystalline ice-blue ripple ring expanding softly on moon tap
+  if (flash > 0.01) {
+    const ringR = radius * (1.25 + (1 - flash) * 2.1);
+    ctx.strokeStyle = `rgba(186, 245, 255, ${(flash * 0.52).toFixed(3)})`;
+    ctx.lineWidth = Math.max(1.2, radius * 0.085 * flash);
+    ctx.beginPath();
+    ctx.arc(x - radius * 0.06, y, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+  }
   ctx.restore();
 
   // Build slender crescent path (rotated subtly like the uploaded illustration)
@@ -916,7 +951,8 @@ export function drawFluffySnowLayer(
   scale: number,
   t: number,
   shiftX = 0,
-  shiftY = 0
+  shiftY = 0,
+  snowIntensity = 0
 ): void {
   const sizeScale = Math.max(0.75, Math.min(1.45, scale * 0.95));
   const wrapW = width + 96;
@@ -925,7 +961,15 @@ export function drawFluffySnowLayer(
 
   for (const flake of flakes) {
     if (flake.layer !== layer) continue;
-    const drift = Math.sin(t * flake.driftFreq + flake.phase) * flake.driftAmp * width;
+
+    let extraOpacity = 1;
+    if (flake.intensityThreshold > 0) {
+      if (snowIntensity <= flake.intensityThreshold) continue;
+      extraOpacity = Math.min(1, (snowIntensity - flake.intensityThreshold) / 0.18);
+    }
+
+    const driftBoost = 1 + snowIntensity * 0.45;
+    const drift = Math.sin(t * flake.driftFreq + flake.phase) * flake.driftAmp * driftBoost * width;
     const rawX = flake.nx * wrapW + drift + shiftX;
     const rawY = flake.ny * wrapH + shiftY;
     const sx = ((rawX % wrapW) + wrapW) % wrapW - 48;
@@ -936,7 +980,7 @@ export function drawFluffySnowLayer(
     const sprite = atlas.sprites[flake.spriteIdx % atlas.sprites.length];
 
     ctx.save();
-    ctx.globalAlpha = Math.max(0, Math.min(1, flake.alpha * shimmer));
+    ctx.globalAlpha = Math.max(0, Math.min(1, flake.alpha * shimmer * extraOpacity));
     ctx.translate(sx, sy);
     ctx.rotate(flake.rotation + t * flake.rotSpeed);
     ctx.drawImage(sprite, -drawSize * 0.5, -drawSize * 0.5, drawSize, drawSize);

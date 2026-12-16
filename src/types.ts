@@ -2,7 +2,7 @@ export type DecorationTool = 'bauble' | 'nature' | 'angel' | 'bow' | 'gift' | nu
 
 export type BaublePaletteId = 'mix' | 'candy' | 'ruby' | 'gold' | 'emerald' | 'sapphire' | 'pearl';
 
-export type NatureVariant = 'mix' | 'pinecone' | 'berries';
+export type NatureVariant = 'pinecone' | 'berries' | 'apple' | 'acorn';
 
 export type GarlandStyle = 0 | 1 | 2 | 3;
 
@@ -22,7 +22,7 @@ export interface CandleState {
 
 export interface PlacedOrnament {
   id: string;
-  kind: 'bauble' | 'angel' | 'bow' | 'pinecone' | 'berries';
+  kind: 'bauble' | 'angel' | 'bow' | 'pinecone' | 'berries' | 'apple' | 'acorn';
   x: number;
   y: number;
   color: string;
@@ -63,4 +63,6 @@ export interface SceneState {
   garlandStyle: GarlandStyle;
   garlandChangedAt: number;
   greetingOpened: boolean;
+  heavySnow: boolean;
+  moonFlashAt: number;
 }

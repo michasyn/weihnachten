@@ -20,8 +20,12 @@ export interface RealisticTreeCache {
 }
 
 interface SprucePalette {
-  coreDark: string;
-  coreMid: string;
+  coreDarkRgb: [number, number, number];
+  coreMidRgb: [number, number, number];
+  coreSoftRgb: [number, number, number];
+  trunkDarkRgb: [number, number, number];
+  trunkMidRgb: [number, number, number];
+  trunkLightRgb: [number, number, number];
   stem: string;
   shadowNeedle: string;
   deepNeedle: string;
@@ -31,8 +35,12 @@ interface SprucePalette {
 }
 
 const NIGHT_PALETTE: SprucePalette = {
-  coreDark: '#03100a',
-  coreMid: '#071d12',
+  coreDarkRgb: [6, 32, 15],
+  coreMidRgb: [12, 50, 23],
+  coreSoftRgb: [20, 68, 31],
+  trunkDarkRgb: [32, 20, 13],
+  trunkMidRgb: [56, 35, 21],
+  trunkLightRgb: [82, 53, 32],
   stem: '#102116',
   shadowNeedle: '#04160e',
   deepNeedle: '#082618',
@@ -42,8 +50,12 @@ const NIGHT_PALETTE: SprucePalette = {
 };
 
 const LIT_PALETTE: SprucePalette = {
-  coreDark: '#061c07',
-  coreMid: '#0f360e',
+  coreDarkRgb: [10, 44, 12],
+  coreMidRgb: [18, 68, 18],
+  coreSoftRgb: [30, 90, 26],
+  trunkDarkRgb: [46, 26, 13],
+  trunkMidRgb: [80, 47, 23],
+  trunkLightRgb: [118, 71, 35],
   stem: '#241e0e',
   shadowNeedle: '#0b2d0b',
   deepNeedle: '#154c12',
@@ -297,25 +309,9 @@ function buildTreeLayer(palette: SprucePalette): HTMLCanvasElement {
 
   const rand = mulberry32(25122026);
 
-  // 1. Narrow organic shaded spine core (~50-56% width) so interior is lush while outer arms stay airy
-  const coreGrad = ctx.createRadialGradient(TREE_CENTER_X, 380, 14, TREE_CENTER_X, 395, 165);
-  coreGrad.addColorStop(0, palette.coreMid);
-  coreGrad.addColorStop(0.7, palette.coreDark);
-  coreGrad.addColorStop(1, palette.coreDark);
-  ctx.fillStyle = coreGrad;
-  ctx.beginPath();
-  ctx.moveTo(TREE_CENTER_X, 134);
-  for (let y = 148; y <= 516; y += 18) {
-    const hw = getTreeHalfWidthAtY(y) * 0.56;
-    ctx.lineTo(TREE_CENTER_X + hw, y);
-  }
-  ctx.quadraticCurveTo(TREE_CENTER_X, 554, TREE_CENTER_X - getTreeHalfWidthAtY(516) * 0.56, 516);
-  for (let y = 516; y >= 148; y -= 18) {
-    const hw = getTreeHalfWidthAtY(y) * 0.56;
-    ctx.lineTo(TREE_CENTER_X - hw, y);
-  }
-  ctx.closePath();
-  ctx.fill();
+  // 1. Painterly shadow-bough core composed of layered, semi-transparent tilted ellipses
+  //    echoing the impressionistic winter-forest brushwork (replaces the flat dark triangle)
+  drawPainterlyShadowBoughs(ctx, palette, rand);
 
   // 2. Back shadow pass of all major outer upward-curving arms (creates lush 3D depth)
   for (const arm of OUTER_ARMS) {
@@ -463,6 +459,122 @@ function buildTreeLayer(palette: SprucePalette): HTMLCanvasElement {
 
   ctx.restore();
   return canvas;
+}
+
+/**
+ * Paints the interior recessed shadow foliage using overlapping, semi-transparent
+ * painterly ellipses in the same impressionistic style as the winter horizon forest.
+ * Keeps the restrained dark evergreen palette and airy feel while dissolving any hard edges.
+ */
+function drawPainterlyShadowBoughs(
+  ctx: CanvasRenderingContext2D,
+  palette: SprucePalette,
+  rand: () => number
+): void {
+  const rgba = (rgb: [number, number, number], a: number) =>
+    `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${a.toFixed(3)})`;
+
+  const topY = 146;
+  const bottomY = 532;
+  const spanY = bottomY - topY;
+
+  // Pass A: Deeper, broader recessed shadow-bough ellipses forming organic core volume
+  const backDabs = 160;
+  for (let i = 0; i < backDabs; i++) {
+    // Slightly denser toward the wider lower tiers (power curve keeps crown slender & airy)
+    const frac = Math.pow(i / (backDabs - 1), 0.78);
+    const y = topY + frac * spanY + (rand() - 0.5) * 14;
+    const maxSpread = getTreeHalfWidthAtY(y) * (0.44 + rand() * 0.16);
+    const dx = (rand() * 2 - 1) * maxSpread;
+    const x = TREE_CENTER_X + dx;
+
+    const rx = (8.5 + rand() * 14.5) * (0.4 + frac * 0.78);
+    const ry = rx * (0.34 + rand() * 0.3);
+    const side = dx >= 0 ? 1 : -1;
+    const tilt = side * (0.14 + rand() * 0.38) * (rand() < 0.18 ? -0.45 : 1);
+
+    const tone = rand();
+    const alpha = tone < 0.55 ? 0.72 + rand() * 0.22 : 0.62 + rand() * 0.24;
+    ctx.fillStyle = tone < 0.55 ? rgba(palette.coreDarkRgb, alpha) : rgba(palette.coreMidRgb, alpha);
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(tilt);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Pass B: Slightly smaller dappled dark-green shadow-bough strokes sweeping gently outward
+  //         so the tree interior feels textured and painterly without adding heavy density
+  const midDabs = 185;
+  for (let i = 0; i < midDabs; i++) {
+    const frac = Math.pow(i / (midDabs - 1), 0.82);
+    const y = topY + 6 + frac * (spanY - 8) + (rand() - 0.5) * 12;
+    const maxSpread = getTreeHalfWidthAtY(y) * (0.5 + rand() * 0.14);
+    const dx = (rand() * 2 - 1) * maxSpread;
+    const x = TREE_CENTER_X + dx;
+
+    const rx = (6.0 + rand() * 11.0) * (0.38 + frac * 0.72);
+    const ry = rx * (0.3 + rand() * 0.32);
+    const side = dx >= 0 ? 1 : -1;
+    const tilt = side * (0.18 + rand() * 0.42);
+
+    const tone = rand();
+    if (tone < 0.38) {
+      ctx.fillStyle = rgba(palette.coreDarkRgb, 0.64 + rand() * 0.24);
+    } else if (tone < 0.76) {
+      ctx.fillStyle = rgba(palette.coreMidRgb, 0.56 + rand() * 0.24);
+    } else {
+      ctx.fillStyle = rgba(palette.coreSoftRgb, 0.46 + rand() * 0.22);
+    }
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(tilt);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Pass C: Balanced painterly brown bark ellipses tapering down the center spine
+  //         to suggest a natural spruce trunk peeking gently between the boughs
+  const trunkTopY = 164;
+  const trunkBottomY = 530;
+  const trunkSpanY = trunkBottomY - trunkTopY;
+  const trunkDabs = 78;
+
+  for (let i = 0; i < trunkDabs; i++) {
+    const frac = i / (trunkDabs - 1); // 0 = upper trunk, 1 = natural lower base
+    const y = trunkTopY + frac * trunkSpanY + (rand() - 0.5) * 8.5;
+    const halfTrunkW = 3.0 + Math.pow(frac, 1.02) * 12.8;
+    const dx = (rand() * 2 - 1) * halfTrunkW * 0.68;
+    const x = TREE_CENTER_X + dx;
+
+    // Vertically elongated painterly bark strokes
+    const rx = (2.9 + rand() * 3.8) * (0.55 + frac * 0.97);
+    const ry = (7.2 + rand() * 9.2) * (0.66 + frac * 0.68);
+    const tilt = (rand() - 0.5) * 0.21;
+
+    const tone = rand();
+    if (tone < 0.42) {
+      ctx.fillStyle = rgba(palette.trunkDarkRgb, 0.67 + rand() * 0.22);
+    } else if (tone < 0.8) {
+      ctx.fillStyle = rgba(palette.trunkMidRgb, 0.57 + rand() * 0.23);
+    } else {
+      ctx.fillStyle = rgba(palette.trunkLightRgb, 0.4 + rand() * 0.22);
+    }
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(tilt);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 }
 
 /**

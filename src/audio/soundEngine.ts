@@ -17,16 +17,22 @@ type MusicStateListener = (state: MusicPlaybackState) => void;
 class ChristmasSoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private dryBus: GainNode | null = null;
+  private reverbSend: GainNode | null = null;
   private musicGain: GainNode | null = null;
   private musicSource: MediaElementAudioSourceNode | null = null;
   private musicEl: HTMLAudioElement | null = null;
   private musicFadeRaf: number | null = null;
   private musicVolume = 0;
-  /** Gently reduced background music volume so interactive chimes shine above it */
+  /** Gently reduced background music volume so interactive bells shine above it */
   private readonly targetMusicVolume = 0.18;
-  private activeTrackIndex = 0;
+  private activeTrackIndex =
+    BACKGROUND_MUSIC_TRACKS.length > 0
+      ? Math.floor(Math.random() * BACKGROUND_MUSIC_TRACKS.length)
+      : 0;
   private isMusicPlaying = false;
   private playbackToken = 0;
+  private angelChoirStep = 0;
   private listeners = new Set<MusicStateListener>();
   private noiseBuffer: AudioBuffer | null = null;
 
@@ -37,15 +43,118 @@ class ChristmasSoundEngine {
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = 0.9;
-      this.masterGain.connect(this.ctx.destination);
+      const ctx = new AudioCtx();
+      this.ctx = ctx;
+
+      // Gentle master dynamics glue so lush overlapping bell chords never clip
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.setValueAtTime(-14, ctx.currentTime);
+      compressor.knee.setValueAtTime(18, ctx.currentTime);
+      compressor.ratio.setValueAtTime(3.2, ctx.currentTime);
+      compressor.attack.setValueAtTime(0.008, ctx.currentTime);
+      compressor.release.setValueAtTime(0.24, ctx.currentTime);
+
+      this.masterGain = ctx.createGain();
+      this.masterGain.gain.value = 0.88;
+      compressor.connect(this.masterGain);
+      this.masterGain.connect(ctx.destination);
+
+      // Dry bus for crisp intimate bell presence
+      this.dryBus = ctx.createGain();
+      this.dryBus.gain.value = 0.64;
+      this.dryBus.connect(compressor);
+
+      // Lush stereo Christmas cathedral / winter-hall convolution reverb bus
+      this.reverbSend = ctx.createGain();
+      this.reverbSend.gain.value = 0.62;
+
+      const preDelay = ctx.createDelay(0.1);
+      preDelay.delayTime.setValueAtTime(0.022, ctx.currentTime);
+
+      const reverbHighpass = ctx.createBiquadFilter();
+      reverbHighpass.type = 'highpass';
+      reverbHighpass.frequency.setValueAtTime(190, ctx.currentTime);
+
+      const convolver = ctx.createConvolver();
+      convolver.buffer = this.createHallImpulseResponse(ctx, 2.9, 2.7);
+
+      const reverbDamp = ctx.createBiquadFilter();
+      reverbDamp.type = 'lowpass';
+      reverbDamp.frequency.setValueAtTime(4300, ctx.currentTime);
+
+      this.reverbSend.connect(preDelay);
+      preDelay.connect(reverbHighpass);
+      reverbHighpass.connect(convolver);
+      convolver.connect(reverbDamp);
+      reverbDamp.connect(compressor);
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  /**
+   * Procedurally sculpts a silky stereo concert-hall / church impulse response
+   * with warm early reflections and natural air-damped high-frequency decay.
+   */
+  private createHallImpulseResponse(
+    ctx: AudioContext,
+    durationSec: number,
+    decayRate: number
+  ): AudioBuffer {
+    const sampleRate = ctx.sampleRate;
+    const length = Math.floor(sampleRate * durationSec);
+    const impulse = ctx.createBuffer(2, length, sampleRate);
+
+    for (let ch = 0; ch < 2; ch++) {
+      const channelData = impulse.getChannelData(ch);
+      // Decorrelated deterministic-ish LCG per channel for wide velvet stereo tail
+      let seed = ch === 0 ? 12252026 : 24122026;
+      const nextRand = () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return (seed / 4294967296) * 2 - 1;
+      };
+
+      let lpState = 0;
+      for (let i = 0; i < length; i++) {
+        const t = i / length;
+        // Soft swell-in over first 14ms avoids metallic slapback
+        const attack = Math.min(1, i / (sampleRate * 0.014));
+        const envelope = attack * Math.pow(1 - t, decayRate);
+
+        // Progressive high-frequency air absorption along the reverb tail
+        const raw = nextRand();
+        const dampAlpha = 0.24 + (1 - t) * 0.56;
+        lpState = lpState + dampAlpha * (raw - lpState);
+
+        channelData[i] = lpState * envelope * 0.58;
+      }
+
+      // Subtle warm early reflections (stone/wood acoustic space)
+      const reflections =
+        ch === 0
+          ? [
+              { ms: 16, amp: 0.28 },
+              { ms: 31, amp: 0.21 },
+              { ms: 49, amp: 0.16 },
+              { ms: 68, amp: 0.12 },
+            ]
+          : [
+              { ms: 19, amp: 0.26 },
+              { ms: 37, amp: 0.2 },
+              { ms: 53, amp: 0.15 },
+              { ms: 74, amp: 0.11 },
+            ];
+      for (const ref of reflections) {
+        const idx = Math.floor((ref.ms / 1000) * sampleRate);
+        if (idx < length) {
+          channelData[idx] += ref.amp * 0.5;
+        }
+      }
+    }
+
+    return impulse;
   }
 
   private ensureMusicElement(): HTMLAudioElement | null {
@@ -246,78 +355,226 @@ class ChristmasSoundEngine {
     this.musicFadeRaf = requestAnimationFrame(step);
   }
 
+  /** Connects a sound voice into dry + stereo reverb buses with subtle stereo placement */
+  private routeToStage(
+    ctx: AudioContext,
+    sourceNode: AudioNode,
+    pan = 0,
+    reverbAmount = 1
+  ): void {
+    if (!this.dryBus || !this.reverbSend) return;
+
+    let outNode: AudioNode = sourceNode;
+    if (typeof ctx.createStereoPanner === 'function' && Math.abs(pan) > 0.01) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-0.65, Math.min(0.65, pan)), ctx.currentTime);
+      sourceNode.connect(panner);
+      outNode = panner;
+    }
+
+    outNode.connect(this.dryBus);
+    if (reverbAmount > 0.01) {
+      if (Math.abs(reverbAmount - 1) < 0.02) {
+        outNode.connect(this.reverbSend);
+      } else {
+        const wetGain = ctx.createGain();
+        wetGain.gain.setValueAtTime(reverbAmount, ctx.currentTime);
+        outNode.connect(wetGain);
+        wetGain.connect(this.reverbSend);
+      }
+    }
+  }
+
   /**
-   * Warm crystalline Celesta / glockenspiel tone
+   * Physical-modeled orchestral Christmas bell / concert celesta voice:
+   * - Dual slightly-detuned fundamental partials for natural acoustic metal beating
+   * - Real glockenspiel/bell inharmonic bar modes (2.0, 2.756, 3.0, 4.07, 5.404)
+   *   with individual faster high-partial decay so chords stay pure and radiant
+   * - Soft felt-mallet strike transient + warm lowpass decay sweep into stereo hall reverb
    */
-  private playCelestaTone(
+  private playChristmasBell(
     freq: number,
-    startOffset = 0,
-    gainPeak = 0.18,
-    duration = 1.65
+    options: {
+      startOffset?: number;
+      gainPeak?: number;
+      duration?: number;
+      brightness?: number;
+      pan?: number;
+      reverb?: number;
+      character?: 'chime' | 'glass' | 'celesta';
+    } = {}
   ): void {
     const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain) return;
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    const {
+      startOffset = 0,
+      gainPeak = 0.16,
+      duration = 2.6,
+      brightness = 1.0,
+      pan = 0,
+      reverb = 1.05,
+      character = 'chime',
+    } = options;
 
     const now = ctx.currentTime + startOffset;
+    const nyquistLimit = ctx.sampleRate * 0.44;
 
-    // Gentle lowpass filter for warm bell character
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(Math.min(9500, freq * 6.5), now);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(1200, freq * 2.1), now + duration * 0.7);
-    filter.connect(this.masterGain);
+    // Warm resonant tone-shaper that mellows gracefully as the bell rings out
+    const voiceFilter = ctx.createBiquadFilter();
+    voiceFilter.type = 'lowpass';
+    const startCutoff = Math.min(nyquistLimit, Math.max(2400, freq * (character === 'glass' ? 7.2 : 5.4) * brightness));
+    const endCutoff = Math.min(startCutoff, Math.max(1350, freq * 1.9));
+    voiceFilter.frequency.setValueAtTime(startCutoff, now);
+    voiceFilter.frequency.exponentialRampToValueAtTime(endCutoff, now + duration * 0.72);
+    voiceFilter.Q.setValueAtTime(0.65, now);
 
-    // Fundamental (warm pure sine)
-    const osc1 = ctx.createOscillator();
-    const g1 = ctx.createGain();
-    osc1.type = 'sine';
-    osc1.frequency.setValueAtTime(freq, now);
-    g1.gain.setValueAtTime(0.0001, now);
-    g1.gain.linearRampToValueAtTime(gainPeak, now + 0.012);
-    g1.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-    osc1.connect(g1);
-    g1.connect(filter);
-    osc1.start(now);
-    osc1.stop(now + duration + 0.05);
+    this.routeToStage(ctx, voiceFilter, pan, reverb);
 
-    // 2nd harmonic (soft body shimmer)
-    const osc2 = ctx.createOscillator();
-    const g2 = ctx.createGain();
-    osc2.type = 'triangle';
-    osc2.frequency.setValueAtTime(freq * 2, now);
-    g2.gain.setValueAtTime(0.0001, now);
-    g2.gain.linearRampToValueAtTime(gainPeak * 0.24, now + 0.009);
-    g2.gain.exponentialRampToValueAtTime(0.0001, now + duration * 0.55);
-    osc2.connect(g2);
-    g2.connect(filter);
-    osc2.start(now);
-    osc2.stop(now + duration * 0.6);
+    // Acoustic modal partials: [ratio, relativeGain, decayFraction, detuneCents]
+    const partials: Array<[number, number, number, number]> =
+      character === 'glass'
+        ? [
+            [1.0, 0.85, 0.92, -1.6],
+            [1.0, 0.42, 0.88, 1.9],
+            [2.0, 0.24, 0.56, 0.8],
+            [2.756, 0.19, 0.34, -2.5],
+            [4.12, 0.08, 0.18, 3.0],
+            [5.43, 0.04, 0.11, 0],
+          ]
+        : character === 'celesta'
+          ? [
+              [0.5, 0.14, 0.95, 0],
+              [1.0, 0.92, 1.0, -1.5],
+              [1.0, 0.52, 0.94, 1.8],
+              [2.0, 0.28, 0.62, 1.0],
+              [2.756, 0.11, 0.28, -2.0],
+              [3.0, 0.09, 0.42, 0.6],
+              [4.07, 0.055, 0.19, 2.2],
+            ]
+          : [
+              // Classic festive orchestral chime / warm bronze Christmas bell
+              [0.5, 0.18, 1.05, -0.8], // Warm gentle hum undertone
+              [1.0, 0.94, 1.0, -2.1], // Fundamental left-beating mode
+              [1.0, 0.58, 0.96, 2.3], // Fundamental right-beating mode (organic bell shimmer)
+              [2.0, 0.31, 0.64, 1.2], // Octave nominal
+              [2.756, 0.14, 0.31, -1.8], // Acoustic bar / chime bell mode
+              [3.0, 0.11, 0.45, 0.8], // Warm twelfth glow
+              [4.07, 0.065, 0.2, 2.5], // Subtle metallic brilliance
+              [5.404, 0.032, 0.12, -1.5], // Delicate high winter sparkle
+            ];
 
-    // 4th harmonic (delicate celesta strike chime)
-    const osc3 = ctx.createOscillator();
-    const g3 = ctx.createGain();
-    osc3.type = 'sine';
-    osc3.frequency.setValueAtTime(freq * 4, now);
-    g3.gain.setValueAtTime(0.0001, now);
-    g3.gain.linearRampToValueAtTime(gainPeak * 0.09, now + 0.005);
-    g3.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
-    osc3.connect(g3);
-    g3.connect(filter);
-    osc3.start(now);
-    osc3.stop(now + 0.28);
+    for (const [ratio, relGain, decayFrac, detuneCents] of partials) {
+      const pFreq = freq * ratio;
+      if (pFreq > nyquistLimit || pFreq < 60) continue;
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(pFreq, now);
+      if (detuneCents !== 0) {
+        osc.detune.setValueAtTime(detuneCents, now);
+      }
+
+      const peak = gainPeak * relGain;
+      const pDur = Math.max(0.12, duration * decayFrac);
+      const attackSec = ratio > 2.2 ? 0.004 : 0.009;
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(peak, now + attackSec);
+      // Natural two-stage bell decay (initial bloom -> long warm sustain)
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, peak * 0.28), now + pDur * 0.34);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + pDur);
+
+      osc.connect(gain);
+      gain.connect(voiceFilter);
+      osc.start(now);
+      osc.stop(now + pDur + 0.06);
+    }
+
+    // Soft felt-mallet impact transient (tiny filtered noise kiss, eliminates "synth beep" feel)
+    const malletSrc = ctx.createBufferSource();
+    malletSrc.buffer = this.getNoiseBuffer(ctx);
+
+    const malletFilter = ctx.createBiquadFilter();
+    malletFilter.type = 'bandpass';
+    malletFilter.frequency.setValueAtTime(Math.min(nyquistLimit, freq * 3.2), now);
+    malletFilter.Q.setValueAtTime(2.6, now);
+
+    const malletGain = ctx.createGain();
+    const malletPeak = gainPeak * (character === 'glass' ? 0.14 : 0.095);
+    malletGain.gain.setValueAtTime(0.0001, now);
+    malletGain.gain.linearRampToValueAtTime(malletPeak, now + 0.003);
+    malletGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.028);
+
+    malletSrc.connect(malletFilter);
+    malletFilter.connect(malletGain);
+    malletGain.connect(voiceFilter);
+    malletSrc.start(now);
+    malletSrc.stop(now + 0.04);
   }
 
-  /** Light candle with its assigned C-major frequency */
+  /**
+   * Delicate wintry sleigh-bell / silvery jingle shimmer cluster for festive transitions
+   */
+  private playSleighShimmer(startOffset = 0, intensity = 0.042, count = 5): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    const now = ctx.currentTime + startOffset;
+    const baseFreqs = [3136, 3520, 4186, 4698, 5274, 6272];
+
+    for (let i = 0; i < count; i++) {
+      const t0 = now + i * 0.032 + Math.random() * 0.018;
+      const f = baseFreqs[(i + Math.floor(Math.random() * 3)) % baseFreqs.length] * (0.985 + Math.random() * 0.03);
+      if (f > ctx.sampleRate * 0.44) continue;
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, t0);
+
+      const dur = 0.22 + Math.random() * 0.18;
+      const amp = intensity * (0.65 + Math.random() * 0.45);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(amp, t0 + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+      osc.connect(gain);
+      this.routeToStage(ctx, gain, (Math.random() - 0.5) * 0.7, 1.35);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.03);
+    }
+  }
+
+  /** Light candle with a warm, resonant Christmas chime at its assigned C-major frequency */
   public playCandleLight(freq: number): void {
-    this.playCelestaTone(freq, 0, 0.2, 1.85);
-    // Tiny subtle sparkle fifth very quietly above
-    this.playCelestaTone(freq * 1.5, 0.025, 0.032, 0.65);
+    // Gentle pitch-mapped stereo spread from warm left (low) to sparkling right (high)
+    const pan = Math.max(-0.35, Math.min(0.35, ((freq - 523) / 1044) * 0.65 - 0.32));
+    this.playChristmasBell(freq, {
+      gainPeak: 0.165,
+      duration: 2.75,
+      brightness: 1.0,
+      pan,
+      reverb: 1.15,
+      character: 'chime',
+    });
+    // Ethereal soft upper harmonic halo blooming gently behind the chime
+    this.playChristmasBell(freq * 2, {
+      startOffset: 0.022,
+      gainPeak: 0.026,
+      duration: 1.4,
+      brightness: 0.9,
+      pan: -pan * 0.5,
+      reverb: 1.45,
+      character: 'celesta',
+    });
   }
 
-  /** Soft airy puff when blowing out a candle */
+  /** Soft airy breath puff when blowing out a candle */
   public playCandleBlowOut(): void {
     const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain) return;
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
 
     const now = ctx.currentTime;
     const src = ctx.createBufferSource();
@@ -325,112 +582,449 @@ class ChristmasSoundEngine {
 
     const bandpass = ctx.createBiquadFilter();
     bandpass.type = 'bandpass';
-    bandpass.Q.setValueAtTime(1.4, now);
-    bandpass.frequency.setValueAtTime(1050, now);
-    bandpass.frequency.exponentialRampToValueAtTime(340, now + 0.32);
+    bandpass.Q.setValueAtTime(1.3, now);
+    bandpass.frequency.setValueAtTime(980, now);
+    bandpass.frequency.exponentialRampToValueAtTime(310, now + 0.34);
 
     const highpass = ctx.createBiquadFilter();
     highpass.type = 'highpass';
-    highpass.frequency.setValueAtTime(220, now);
+    highpass.frequency.setValueAtTime(210, now);
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.14, now + 0.045);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+    gain.gain.linearRampToValueAtTime(0.13, now + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
 
     src.connect(bandpass);
     bandpass.connect(highpass);
     highpass.connect(gain);
-    gain.connect(this.masterGain);
+    this.routeToStage(ctx, gain, 0, 0.35);
 
     src.start(now);
-    src.stop(now + 0.4);
+    src.stop(now + 0.42);
   }
 
-  /** Shimmering C-major arpeggio when lighting the treetop star */
+  /** Majestic Christmas bell & celesta arpeggio when lighting the treetop star */
   public playStarToggle(lit: boolean): void {
     if (lit) {
-      const notes = [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51, 1567.98];
+      // Warm Cmaj9 celestial Christmas bell sweep across stereo
+      const notes = [523.25, 659.25, 783.99, 987.77, 1174.66, 1318.51, 1567.98, 2093.0];
       notes.forEach((freq, i) => {
-        this.playCelestaTone(freq, i * 0.068, 0.135 - i * 0.006, 2.2 - i * 0.08);
+        const pan = -0.4 + (i / (notes.length - 1)) * 0.8;
+        this.playChristmasBell(freq, {
+          startOffset: i * 0.078,
+          gainPeak: 0.115 - i * 0.006,
+          duration: 3.1 - i * 0.14,
+          brightness: 1.08,
+          pan,
+          reverb: 1.35,
+          character: i % 2 === 0 ? 'chime' : 'celesta',
+        });
       });
+      this.playSleighShimmer(0.18, 0.032, 6);
     } else {
-      // Soft dimming descent
-      this.playCelestaTone(783.99, 0, 0.09, 0.75);
-      this.playCelestaTone(523.25, 0.09, 0.08, 0.95);
+      // Gentle evening lullaby descent
+      this.playChristmasBell(783.99, {
+        gainPeak: 0.085,
+        duration: 1.5,
+        brightness: 0.8,
+        pan: 0.15,
+        reverb: 1.1,
+        character: 'celesta',
+      });
+      this.playChristmasBell(523.25, {
+        startOffset: 0.14,
+        gainPeak: 0.08,
+        duration: 1.9,
+        brightness: 0.72,
+        pan: -0.15,
+        reverb: 1.2,
+        character: 'celesta',
+      });
     }
   }
 
-  /** Delicate glass chime when hanging a bauble */
+  /** Delicate hand-blown glass ornament clink + warm bell bloom when hanging a bauble */
   public playBaublePlace(): void {
-    const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
+    const scale = [659.25, 783.99, 987.77, 1046.5, 1174.66, 1318.51];
     const freq = scale[Math.floor(Math.random() * scale.length)];
-    this.playCelestaTone(freq * 1.5, 0, 0.1, 0.85);
-    this.playCelestaTone(freq, 0.015, 0.075, 0.9);
+    const pan = (Math.random() - 0.5) * 0.45;
+    this.playChristmasBell(freq * 1.5, {
+      gainPeak: 0.068,
+      duration: 1.45,
+      brightness: 1.15,
+      pan,
+      reverb: 1.25,
+      character: 'glass',
+    });
+    this.playChristmasBell(freq, {
+      startOffset: 0.02,
+      gainPeak: 0.072,
+      duration: 1.8,
+      brightness: 0.92,
+      pan: pan * 0.6,
+      reverb: 1.15,
+      character: 'celesta',
+    });
   }
 
-  /** Ethereal harp accent when placing an angel */
+  /**
+   * Synthesizes a single velvety angelic choir voice ("Aaah -> Oooh") using
+   * detuned ensemble oscillators, delayed vocal vibrato, 3 parallel vowel formant filters,
+   * and a whisper of cathedral breath air.
+   */
+  private playAngelicChoirVoice(
+    freq: number,
+    options: {
+      startOffset?: number;
+      gainPeak?: number;
+      duration?: number;
+      pan?: number;
+    } = {}
+  ): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    const { startOffset = 0, gainPeak = 0.055, duration = 2.55, pan = 0 } = options;
+    const now = ctx.currentTime + startOffset;
+
+    // Master vocal swell envelope for this choir voice
+    const voiceEnv = ctx.createGain();
+    voiceEnv.gain.setValueAtTime(0.0001, now);
+    voiceEnv.gain.linearRampToValueAtTime(gainPeak, now + 0.34);
+    voiceEnv.gain.exponentialRampToValueAtTime(Math.max(0.0001, gainPeak * 0.72), now + duration * 0.45);
+    voiceEnv.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    // Send generously into the stereo cathedral reverb for ethereal spaciousness
+    this.routeToStage(ctx, voiceEnv, pan, 1.7);
+
+    // Pre-softening lowpass keeps silky soprano warmth while letting high choir harmonics shine
+    const preWarmth = ctx.createBiquadFilter();
+    preWarmth.type = 'lowpass';
+    preWarmth.frequency.setValueAtTime(5200, now);
+    preWarmth.Q.setValueAtTime(0.5, now);
+
+    // 3 parallel soprano-tuned vowel formants gliding softly from "Aaah" -> "Oooh"
+    // (Classical soprano formant tuning ensures F1 tracks above the fundamental so high notes stay full & clear)
+    const formants: Array<{ fStart: number; fEnd: number; q: number; gain: number }> = [
+      { fStart: Math.max(760, freq * 1.03), fEnd: Math.max(620, freq * 1.0), q: 3.2, gain: 1.1 },
+      { fStart: Math.max(1480, freq * 2.04), fEnd: Math.max(1200, freq * 1.96), q: 4.6, gain: 0.62 },
+      { fStart: 3050, fEnd: 2750, q: 6.0, gain: 0.26 },
+    ];
+
+    for (const fmt of formants) {
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(fmt.fStart, now);
+      bp.frequency.exponentialRampToValueAtTime(fmt.fEnd, now + duration * 0.85);
+      bp.Q.setValueAtTime(fmt.q, now);
+
+      const fg = ctx.createGain();
+      fg.gain.setValueAtTime(fmt.gain, now);
+
+      preWarmth.connect(bp);
+      bp.connect(fg);
+      fg.connect(voiceEnv);
+    }
+
+    // Natural delayed vocal vibrato LFO (blooms gently after breath attack)
+    const vibOsc = ctx.createOscillator();
+    const vibGain = ctx.createGain();
+    vibOsc.type = 'sine';
+    vibOsc.frequency.setValueAtTime(5.1 + Math.random() * 0.65, now);
+    vibGain.gain.setValueAtTime(0.0001, now);
+    vibGain.gain.linearRampToValueAtTime(7.5, now + 0.52);
+    vibOsc.connect(vibGain);
+    vibOsc.start(now);
+    vibOsc.stop(now + duration + 0.08);
+
+    // 3-singer ensemble unison per note for lush chorused vocal warmth
+    const singers: Array<{ type: OscillatorType; detune: number; amp: number }> = [
+      { type: 'sawtooth', detune: -9, amp: 0.36 },
+      { type: 'triangle', detune: 0, amp: 0.44 },
+      { type: 'sawtooth', detune: 9, amp: 0.36 },
+    ];
+
+    for (const s of singers) {
+      const osc = ctx.createOscillator();
+      const sg = ctx.createGain();
+      osc.type = s.type;
+      osc.frequency.setValueAtTime(freq, now);
+      osc.detune.setValueAtTime(s.detune, now);
+      vibGain.connect(osc.detune);
+
+      sg.gain.setValueAtTime(s.amp, now);
+      osc.connect(sg);
+      sg.connect(preWarmth);
+
+      osc.start(now);
+      osc.stop(now + duration + 0.08);
+    }
+  }
+
+  /** Ethereal 4-part soprano angelic Christmas choir swell ("Aaah -> Oooh") when placing an angel */
   public playAngelPlace(): void {
-    this.playCelestaTone(659.25, 0, 0.085, 1.2);
-    this.playCelestaTone(783.99, 0.045, 0.085, 1.3);
-    this.playCelestaTone(1046.5, 0.09, 0.095, 1.45);
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    // Three luminous, radiant soprano Christmas choir harmonies (+1 octave)
+    const voicings: number[][] = [
+      [523.25, 659.25, 783.99, 1046.5], // C5 major radiant
+      [523.25, 698.46, 880.0, 1046.5], // F/C peaceful
+      [493.88, 659.25, 783.99, 1174.66], // Em7 / G6 luminous
+    ];
+    const notes = voicings[this.angelChoirStep % voicings.length];
+    this.angelChoirStep += 1;
+
+    const pans = [-0.42, -0.14, 0.14, 0.42];
+    const gains = [0.09, 0.084, 0.086, 0.076];
+
+    notes.forEach((freq, i) => {
+      this.playAngelicChoirVoice(freq, {
+        startOffset: i * 0.042,
+        gainPeak: gains[i],
+        duration: 2.55 + (i === 0 ? 0.25 : 0),
+        pan: pans[i],
+      });
+    });
+
+    // Whisper-soft cathedral breath air blooming gently alongside the choir
+    const now = ctx.currentTime;
+    const breathSrc = ctx.createBufferSource();
+    breathSrc.buffer = this.getNoiseBuffer(ctx);
+    breathSrc.loop = true;
+
+    const breathFilter = ctx.createBiquadFilter();
+    breathFilter.type = 'bandpass';
+    breathFilter.frequency.setValueAtTime(2150, now);
+    breathFilter.Q.setValueAtTime(1.4, now);
+
+    const breathGain = ctx.createGain();
+    breathGain.gain.setValueAtTime(0.0001, now);
+    breathGain.gain.linearRampToValueAtTime(0.0085, now + 0.36);
+    breathGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.2);
+
+    breathSrc.connect(breathFilter);
+    breathFilter.connect(breathGain);
+    this.routeToStage(ctx, breathGain, 0, 1.5);
+    breathSrc.start(now);
+    breathSrc.stop(now + 2.3);
   }
 
-  /** Soft silk rustle + warm bell accent when placing a bow */
+  /** Soft silk ribbon rustle + tender silver jingle bell when placing a bow */
   public playBowPlace(): void {
-    this.playSoftRustle(0.065, 0.18, 2200);
-    this.playCelestaTone(880.0, 0.02, 0.075, 0.75);
+    this.playSoftRustle(0.055, 0.2, 2300);
+    this.playChristmasBell(1046.5, {
+      startOffset: 0.025,
+      gainPeak: 0.068,
+      duration: 1.65,
+      brightness: 1.02,
+      pan: (Math.random() - 0.5) * 0.3,
+      reverb: 1.2,
+      character: 'glass',
+    });
+    this.playSleighShimmer(0.03, 0.024, 3);
   }
 
-  /** Gentle evergreen branch rustle + cozy C-major accent when placing pinecones or berries */
-  public playNaturePlace(isBerry: boolean): void {
-    this.playSoftRustle(0.075, 0.16, isBerry ? 2600 : 1550);
-    const freq = isBerry ? 1046.5 : 659.25;
-    this.playCelestaTone(freq, 0.018, 0.072, 0.8);
+  /** Gentle evergreen branch rustle + cozy winter bell accent for nature ornaments */
+  public playNaturePlace(variant: 'pinecone' | 'berries' | 'apple' | 'acorn'): void {
+    const isBright = variant === 'berries' || variant === 'apple';
+    this.playSoftRustle(0.065, 0.19, isBright ? 2400 : 1450);
+    const freqMap: Record<'pinecone' | 'berries' | 'apple' | 'acorn', number> = {
+      pinecone: 659.25,
+      berries: 1174.66,
+      apple: 880.0,
+      acorn: 783.99,
+    };
+    this.playChristmasBell(freqMap[variant], {
+      startOffset: 0.022,
+      gainPeak: 0.064,
+      duration: isBright ? 1.55 : 1.75,
+      brightness: isBright ? 1.08 : 0.84,
+      pan: (Math.random() - 0.5) * 0.3,
+      reverb: 1.12,
+      character: variant === 'berries' ? 'glass' : 'celesta',
+    });
   }
 
-  /** Flowing cascade when cycling garlands */
+  /** Flowing festive chime & sleigh-bell cascade when cycling garlands */
   public playGarlandCycle(active: boolean): void {
     if (active) {
-      const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+      const notes = [523.25, 659.25, 783.99, 987.77, 1318.51];
       notes.forEach((freq, i) => {
-        this.playCelestaTone(freq, i * 0.042, 0.085, 1.05);
+        this.playChristmasBell(freq, {
+          startOffset: i * 0.055,
+          gainPeak: 0.072,
+          duration: 2.1,
+          brightness: 1.06,
+          pan: -0.35 + i * 0.18,
+          reverb: 1.3,
+          character: 'chime',
+        });
       });
-      this.playSoftRustle(0.045, 0.25, 3200);
+      this.playSleighShimmer(0.05, 0.034, 6);
+      this.playSoftRustle(0.038, 0.26, 3000);
     } else {
-      this.playSoftRustle(0.055, 0.2, 1600);
-      this.playCelestaTone(659.25, 0, 0.06, 0.65);
+      this.playSoftRustle(0.048, 0.22, 1550);
+      this.playChristmasBell(659.25, {
+        gainPeak: 0.055,
+        duration: 1.3,
+        brightness: 0.78,
+        reverb: 1.0,
+        character: 'celesta',
+      });
     }
   }
 
-  /** Cozy wrapping paper rustle + warm chime when placing a gift */
+  /** Cozy wrapping paper rustle + warm festive bell interval when placing a gift */
   public playGiftPlace(): void {
-    this.playSoftRustle(0.08, 0.22, 1850);
-    const notes = [523.25, 659.25, 783.99];
-    const freq = notes[Math.floor(Math.random() * notes.length)];
-    this.playCelestaTone(freq, 0.035, 0.095, 0.95);
+    this.playSoftRustle(0.072, 0.23, 1850);
+    const pairs: Array<[number, number]> = [
+      [523.25, 783.99],
+      [587.33, 880.0],
+      [659.25, 987.77],
+    ];
+    const [low, high] = pairs[Math.floor(Math.random() * pairs.length)];
+    this.playChristmasBell(low, {
+      startOffset: 0.03,
+      gainPeak: 0.078,
+      duration: 1.9,
+      brightness: 0.88,
+      pan: -0.15,
+      reverb: 1.15,
+      character: 'chime',
+    });
+    this.playChristmasBell(high, {
+      startOffset: 0.075,
+      gainPeak: 0.055,
+      duration: 1.7,
+      brightness: 0.96,
+      pan: 0.18,
+      reverb: 1.25,
+      character: 'celesta',
+    });
   }
 
-  /** Warm music-box flourish when opening the personal Christmas letter */
+  /** Warm heirloom music-box & cathedral bell flourish when opening the personal Christmas letter */
   public playOpenLetter(): void {
-    this.playSoftRustle(0.05, 0.24, 2400);
+    this.playSoftRustle(0.042, 0.24, 2400);
+    const chord = [523.25, 783.99, 987.77, 1174.66, 1318.51];
+    chord.forEach((freq, i) => {
+      this.playChristmasBell(freq, {
+        startOffset: i * 0.09,
+        gainPeak: 0.09,
+        duration: 3.0,
+        brightness: 0.98,
+        pan: -0.3 + i * 0.15,
+        reverb: 1.45,
+        character: i === 0 ? 'chime' : 'celesta',
+      });
+    });
+    this.playSleighShimmer(0.16, 0.022, 4);
+  }
+
+  /** Serene Christmas Eve bell chord welcoming the user when opening the greeting card */
+  private playWelcomeChord(): void {
     const chord = [523.25, 659.25, 783.99, 1174.66];
     chord.forEach((freq, i) => {
-      this.playCelestaTone(freq, i * 0.075, 0.11, 2.0);
+      this.playChristmasBell(freq, {
+        startOffset: i * 0.105,
+        gainPeak: 0.088,
+        duration: 3.1,
+        brightness: 0.94,
+        pan: -0.28 + i * 0.19,
+        reverb: 1.4,
+        character: 'chime',
+      });
     });
   }
 
-  /** Gentle welcome chord when opening the card */
-  private playWelcomeChord(): void {
-    const chord = [523.25, 659.25, 783.99, 1046.5];
-    chord.forEach((freq, i) => {
-      this.playCelestaTone(freq, i * 0.085, 0.1, 2.2);
-    });
+  /**
+   * Magical winter breeze + delicate ice-crystal sparkle when tapping the crescent moon
+   * to intensify or calm the snowfall.
+   */
+  public playMoonSnowToggle(intensifying: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    const now = ctx.currentTime;
+
+    // 1. Soft, silky winter wind breeze swell
+    const windSrc = ctx.createBufferSource();
+    windSrc.buffer = this.getNoiseBuffer(ctx);
+    windSrc.loop = true;
+
+    const windBand = ctx.createBiquadFilter();
+    windBand.type = 'bandpass';
+    windBand.Q.setValueAtTime(intensifying ? 1.8 : 1.5, now);
+
+    const windLowpass = ctx.createBiquadFilter();
+    windLowpass.type = 'lowpass';
+    windLowpass.frequency.setValueAtTime(intensifying ? 2800 : 1900, now);
+
+    const windGain = ctx.createGain();
+    const windDur = intensifying ? 1.65 : 1.3;
+
+    if (intensifying) {
+      windBand.frequency.setValueAtTime(380, now);
+      windBand.frequency.exponentialRampToValueAtTime(1280, now + 0.55);
+      windBand.frequency.exponentialRampToValueAtTime(620, now + windDur);
+
+      windGain.gain.setValueAtTime(0.0001, now);
+      windGain.gain.linearRampToValueAtTime(0.072, now + 0.34);
+      windGain.gain.exponentialRampToValueAtTime(0.032, now + 0.92);
+      windGain.gain.exponentialRampToValueAtTime(0.0001, now + windDur);
+    } else {
+      windBand.frequency.setValueAtTime(900, now);
+      windBand.frequency.exponentialRampToValueAtTime(310, now + windDur);
+
+      windGain.gain.setValueAtTime(0.0001, now);
+      windGain.gain.linearRampToValueAtTime(0.052, now + 0.22);
+      windGain.gain.exponentialRampToValueAtTime(0.0001, now + windDur);
+    }
+
+    windSrc.connect(windBand);
+    windBand.connect(windLowpass);
+    windLowpass.connect(windGain);
+    this.routeToStage(ctx, windGain, intensifying ? -0.18 : 0.12, 1.35);
+
+    windSrc.start(now);
+    windSrc.stop(now + windDur + 0.08);
+
+    // 2. Delicate icy crystal sparkle (ascending shimmer when intensifying, serene descent when calming)
+    if (intensifying) {
+      const crystals = [1567.98, 1975.53, 2349.32, 2637.02, 3135.96];
+      crystals.forEach((freq, i) => {
+        this.playChristmasBell(freq, {
+          startOffset: 0.04 + i * 0.068,
+          gainPeak: 0.042 - i * 0.003,
+          duration: 1.85 - i * 0.1,
+          brightness: 1.25,
+          pan: -0.38 + i * 0.19,
+          reverb: 1.55,
+          character: 'glass',
+        });
+      });
+      this.playSleighShimmer(0.14, 0.028, 6);
+    } else {
+      const crystals = [2349.32, 1975.53, 1567.98];
+      crystals.forEach((freq, i) => {
+        this.playChristmasBell(freq, {
+          startOffset: 0.03 + i * 0.11,
+          gainPeak: 0.036,
+          duration: 1.65,
+          brightness: 0.92,
+          pan: 0.22 - i * 0.22,
+          reverb: 1.45,
+          character: 'glass',
+        });
+      });
+    }
   }
 
   private playSoftRustle(gainPeak: number, duration: number, centerFreq: number): void {
     const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain) return;
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
 
     const now = ctx.currentTime;
     const src = ctx.createBufferSource();
@@ -439,19 +1033,19 @@ class ChristmasSoundEngine {
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
     filter.frequency.setValueAtTime(centerFreq, now);
-    filter.Q.setValueAtTime(0.9, now);
+    filter.Q.setValueAtTime(0.85, now);
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.025);
+    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.028);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(this.masterGain);
+    this.routeToStage(ctx, gain, 0, 0.25);
 
     src.start(now);
-    src.stop(now + duration + 0.04);
+    src.stop(now + duration + 0.05);
   }
 }
 

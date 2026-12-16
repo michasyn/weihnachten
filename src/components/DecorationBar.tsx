@@ -1,12 +1,17 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { BaublePaletteId, DecorationTool, GarlandStyle, NatureVariant } from '../types';
 import { BAUBLE_PALETTES, GARLAND_LABELS, NATURE_OPTIONS } from '../scene/treeData';
+
+const IDLE_HINT_DELAY_MS = 7000;
+const HINT_STEP_MS = 380;
+const TOOL_COUNT = 6;
 
 interface DecorationBarProps {
   activeTool: DecorationTool;
   baublePalette: BaublePaletteId;
   natureVariant: NatureVariant;
   garlandStyle: GarlandStyle;
+  paused?: boolean;
   onSelectTool: (tool: DecorationTool) => void;
   onSelectBaublePalette: (palette: BaublePaletteId) => void;
   onSelectNatureVariant: (variant: NatureVariant) => void;
@@ -18,11 +23,47 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
   baublePalette,
   natureVariant,
   garlandStyle,
+  paused = false,
   onSelectTool,
   onSelectBaublePalette,
   onSelectNatureVariant,
   onCycleGarland,
 }) => {
+  const [hintIndex, setHintIndex] = useState<number | null>(null);
+
+  // If the user does not select any ornament tool for > 7 seconds, softly light up
+  // the 6 ornament icons one by one in a warm golden wave to signal interactivity.
+  useEffect(() => {
+    if (activeTool !== null || paused) {
+      setHintIndex(null);
+      return;
+    }
+
+    let cancelled = false;
+    let timerId: number | null = null;
+
+    const runStep = (step: number) => {
+      if (cancelled) return;
+      if (step < TOOL_COUNT) {
+        setHintIndex(step);
+        timerId = window.setTimeout(() => runStep(step + 1), HINT_STEP_MS);
+      } else {
+        setHintIndex(null);
+        timerId = window.setTimeout(() => runStep(0), IDLE_HINT_DELAY_MS);
+      }
+    };
+
+    timerId = window.setTimeout(() => runStep(0), IDLE_HINT_DELAY_MS);
+
+    return () => {
+      cancelled = true;
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
+      setHintIndex(null);
+    };
+  }, [activeTool, garlandStyle, paused]);
+
   const toggleTool = (tool: Exclude<DecorationTool, null>) => {
     onSelectTool(activeTool === tool ? null : tool);
   };
@@ -47,12 +88,12 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
                 aria-label={pal.label}
                 title={pal.label}
                 onClick={() => onSelectBaublePalette(pal.id)}
-                className={`flex h-9 w-9 items-center justify-center rounded-full transition-transform duration-150 active:scale-90 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+                className={`flex h-10 w-10 items-center justify-center rounded-full transition-transform duration-150 active:scale-90 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
                   selected ? 'bg-white/16 ring-1 ring-[#f2d27d]' : 'hover:bg-white/10'
                 }`}
               >
                 <span
-                  className="block h-5 w-5 rounded-full shadow-inner ring-1 ring-white/35"
+                  className="block h-6 w-6 rounded-full shadow-inner ring-1 ring-white/35"
                   style={{ background: pal.swatchHex }}
                 />
               </button>
@@ -61,10 +102,10 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
         </div>
       )}
 
-      {/* Compact floating Mix / Zapfen / Beeren selector when Natur is active */}
+      {/* Compact floating visual icon selector (Zapfen, Beeren, Äpfel, Eicheln) when Natur is active */}
       {activeTool === 'nature' && (
         <div
-          className="pointer-events-auto mb-2 flex items-center gap-1 rounded-2xl bg-[#0a172e]/84 border border-[#e8cf8a]/25 p-1 shadow-lg backdrop-blur-md"
+          className="pointer-events-auto mb-2 flex items-center gap-1 rounded-2xl bg-[#0a172e]/84 border border-[#e8cf8a]/25 px-2 py-1.5 shadow-lg backdrop-blur-md"
           role="radiogroup"
           aria-label="Naturschmuck wählen"
         >
@@ -76,32 +117,33 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
                 type="button"
                 role="radio"
                 aria-checked={selected}
+                aria-label={opt.label}
+                title={opt.label}
                 onClick={() => onSelectNatureVariant(opt.id)}
-                className={`min-h-[34px] rounded-xl px-3.5 py-1 text-[12px] font-medium transition-colors duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-[#f2d27d] ${
-                  selected
-                    ? 'bg-[#f1cf79]/22 text-[#fbe39d] ring-1 ring-[#f1cf79]/50'
-                    : 'text-[#d8e3f5]/85 hover:bg-white/8 hover:text-white'
+                className={`flex h-10 w-10 items-center justify-center rounded-full transition-transform duration-150 active:scale-90 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+                  selected ? 'bg-white/16 ring-1 ring-[#f2d27d]' : 'hover:bg-white/10'
                 }`}
               >
-                {opt.label}
+                <NatureOptionIcon variant={opt.id} />
               </button>
             );
           })}
         </div>
       )}
 
-      {/* Slim, spacious 6-category decoration toolbar */}
+      {/* Slim, icon-focused 6-category decoration toolbar */}
       <nav
         aria-label="Baumschmuck auswählen"
-        className="pointer-events-auto flex w-full max-w-[460px] items-center justify-around gap-0.5 rounded-2xl bg-[#0a172e]/84 border border-[#e7ca80]/22 px-1.5 py-1.5 shadow-[0_12px_36px_rgba(3,8,20,0.58)] backdrop-blur-md"
+        className="pointer-events-auto flex w-full max-w-[460px] items-center justify-around gap-1 rounded-2xl bg-[#0a172e]/84 border border-[#e7ca80]/22 px-1.5 py-1.5 shadow-[0_12px_36px_rgba(3,8,20,0.58)] backdrop-blur-md"
       >
         {/* Kugeln */}
         <ToolButton
           label="Kugeln"
           active={activeTool === 'bauble'}
+          hinted={hintIndex === 0}
           onClick={() => toggleTool('bauble')}
         >
-          <svg viewBox="0 0 24 24" className="h-[22px] w-[22px]" fill="none" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="h-[30px] w-[30px]" fill="none" aria-hidden="true">
             <path d="M12 2.5V5.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
             <rect x="9.8" y="4.8" width="4.4" height="2.4" rx="0.8" fill="#e9c46a" />
             <circle
@@ -125,13 +167,14 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
           </svg>
         </ToolButton>
 
-        {/* Natur (Zapfen & Beeren) */}
+        {/* Natur (Zapfen, Beeren, Äpfel, Eicheln) */}
         <ToolButton
           label="Natur"
           active={activeTool === 'nature'}
+          hinted={hintIndex === 1}
           onClick={() => toggleTool('nature')}
         >
-          <svg viewBox="0 0 24 24" className="h-[22px] w-[22px]" fill="none" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="h-[30px] w-[30px]" fill="none" aria-hidden="true">
             {/* Pinecone */}
             <ellipse
               cx="9.5"
@@ -160,9 +203,10 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
         <ToolButton
           label="Engel"
           active={activeTool === 'angel'}
+          hinted={hintIndex === 2}
           onClick={() => toggleTool('angel')}
         >
-          <svg viewBox="0 0 24 24" className="h-[22px] w-[22px]" fill="none" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="h-[30px] w-[30px]" fill="none" aria-hidden="true">
             <ellipse cx="12" cy="4.2" rx="3.4" ry="1.1" stroke="#f0cd74" strokeWidth="1.35" />
             <circle cx="12" cy="8.2" r="2.2" fill="currentColor" />
             <path
@@ -192,9 +236,10 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
         <ToolButton
           label="Schleifen"
           active={activeTool === 'bow'}
+          hinted={hintIndex === 3}
           onClick={() => toggleTool('bow')}
         >
-          <svg viewBox="0 0 24 24" className="h-[22px] w-[22px]" fill="none" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="h-[30px] w-[30px]" fill="none" aria-hidden="true">
             <path
               d="M12 11.2C9.5 7 4.2 7.2 4.5 11C4.7 13.8 8.7 13.6 12 12.2C15.3 13.6 19.3 13.8 19.5 11C19.8 7.2 14.5 7 12 11.2Z"
               fill={activeTool === 'bow' ? '#d43548' : 'currentColor'}
@@ -217,9 +262,10 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
         <ToolButton
           label={GARLAND_LABELS[garlandStyle]}
           active={garlandStyle > 0}
+          hinted={hintIndex === 4}
           onClick={onCycleGarland}
         >
-          <svg viewBox="0 0 24 24" className="h-[22px] w-[22px]" fill="none" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="h-[30px] w-[30px]" fill="none" aria-hidden="true">
             <path
               d="M3.5 8.5C7 16.5 17 16.5 20.5 8.5"
               stroke={garlandStyle === 2 ? '#e04255' : '#f1cf79'}
@@ -237,9 +283,10 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
         <ToolButton
           label="Geschenke"
           active={activeTool === 'gift'}
+          hinted={hintIndex === 5}
           onClick={() => toggleTool('gift')}
         >
-          <svg viewBox="0 0 24 24" className="h-[22px] w-[22px]" fill="none" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="h-[30px] w-[30px]" fill="none" aria-hidden="true">
             <rect
               x="4.5"
               y="9.5"
@@ -269,24 +316,147 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
 interface ToolButtonProps {
   label: string;
   active: boolean;
+  hinted?: boolean;
   onClick: () => void;
   children: React.ReactNode;
 }
 
-const ToolButton: React.FC<ToolButtonProps> = ({ label, active, onClick, children }) => (
+const ToolButton: React.FC<ToolButtonProps> = ({
+  label,
+  active,
+  hinted = false,
+  onClick,
+  children,
+}) => (
   <button
     type="button"
     onClick={onClick}
     aria-pressed={active}
-    className={`flex min-h-[48px] min-w-[46px] flex-1 flex-col items-center justify-center rounded-xl px-1 py-1 transition-all duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
-      active
-        ? 'bg-[#f1cf79]/20 text-[#fbe39d] ring-1 ring-[#f1cf79]/55'
-        : 'text-[#dde6f5]/85 hover:bg-white/8 hover:text-white'
+    aria-label={label}
+    title={label}
+    className={`flex min-h-[48px] min-w-[46px] flex-1 items-center justify-center rounded-xl px-1 py-1.5 transition-all duration-300 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+      hinted
+        ? 'bg-[#f5d57a]/30 text-[#fff7da] ring-1 ring-[#fbe18d]/90 shadow-[0_0_20px_rgba(246,217,131,0.62)]'
+        : active
+          ? 'bg-[#f1cf79]/20 text-[#fbe39d] ring-1 ring-[#f1cf79]/55'
+          : 'text-[#dde6f5]/85 hover:bg-white/8 hover:text-white'
     }`}
   >
-    {children}
-    <span className="mt-1 text-[10px] leading-none font-medium tracking-tight whitespace-nowrap max-w-[58px] truncate">
-      {label}
+    <span
+      className={`inline-flex items-center justify-center transition-all duration-300 ${
+        hinted ? 'motion-safe:scale-110 drop-shadow-[0_0_8px_rgba(255,232,150,0.92)]' : ''
+      }`}
+    >
+      {children}
     </span>
   </button>
 );
+
+const NatureOptionIcon: React.FC<{ variant: NatureVariant }> = ({ variant }) => {
+  if (variant === 'pinecone') {
+    return (
+      <svg viewBox="0 0 24 24" className="h-[26px] w-[26px]" fill="none" aria-hidden="true">
+        <path d="M12 3.2V6.2" stroke="#6f4328" strokeWidth="1.6" strokeLinecap="round" />
+        <ellipse cx="12" cy="13.2" rx="5.8" ry="7.4" fill="#7a4626" stroke="#c8976a" strokeWidth="1.15" />
+        <path
+          d="M7.6 10.2C10.1 11.9 13.9 11.9 16.4 10.2M6.8 13.6C9.8 15.4 14.2 15.4 17.2 13.6M8.2 17C10.5 18.4 13.5 18.4 15.8 17"
+          stroke="#e1b88a"
+          strokeWidth="1.15"
+          strokeLinecap="round"
+        />
+        <path
+          d="M12 6.2V20.2"
+          stroke="#422211"
+          strokeWidth="0.9"
+          strokeOpacity="0.65"
+        />
+      </svg>
+    );
+  }
+
+  if (variant === 'berries') {
+    return (
+      <svg viewBox="0 0 24 24" className="h-[26px] w-[26px]" fill="none" aria-hidden="true">
+        <path
+          d="M12.5 4.2C11.4 8.2 11.5 13 12.2 19M11.8 9.2L7.8 7.5M12 12L16.5 10.2M11.8 14.8L8.2 16"
+          stroke="#8a5a3c"
+          strokeWidth="1.35"
+          strokeLinecap="round"
+        />
+        <circle cx="8.2" cy="8.2" r="2.7" fill="#e01f30" stroke="#7d0b15" strokeWidth="0.7" />
+        <circle cx="15.8" cy="9.6" r="2.8" fill="#d41929" stroke="#7d0b15" strokeWidth="0.7" />
+        <circle cx="11.8" cy="12.8" r="2.9" fill="#eb2637" stroke="#7d0b15" strokeWidth="0.7" />
+        <circle cx="8.4" cy="16.2" r="2.6" fill="#cc1727" stroke="#7d0b15" strokeWidth="0.7" />
+        <circle cx="15.2" cy="16.4" r="2.5" fill="#df1e2f" stroke="#7d0b15" strokeWidth="0.7" />
+        <circle cx="7.4" cy="7.4" r="0.75" fill="#fff6f6" />
+        <circle cx="15" cy="8.7" r="0.75" fill="#fff6f6" />
+        <circle cx="10.9" cy="11.9" r="0.8" fill="#fff6f6" />
+        <circle cx="7.6" cy="15.4" r="0.7" fill="#fff6f6" />
+        <circle cx="14.5" cy="15.6" r="0.7" fill="#fff6f6" />
+      </svg>
+    );
+  }
+
+  if (variant === 'apple') {
+    return (
+      <svg viewBox="0 0 24 24" className="h-[26px] w-[26px]" fill="none" aria-hidden="true">
+        <path
+          d="M12 7.8C9 5.6 4.8 8.2 5.2 13.4C5.6 17.8 9 20.5 11.2 19.8C11.7 19.6 12.3 19.6 12.8 19.8C15 20.5 18.4 17.8 18.8 13.4C19.2 8.2 15 5.6 12 7.8Z"
+          fill="#d91f2e"
+          stroke="#7e0c16"
+          strokeWidth="0.9"
+        />
+        <ellipse
+          cx="8.8"
+          cy="11.2"
+          rx="1.8"
+          ry="1"
+          transform="rotate(-32 8.8 11.2)"
+          fill="#fff0ec"
+          fillOpacity="0.82"
+        />
+        <path d="M12 8C12 5.9 12.7 4.4 13.8 3.5" stroke="#85512d" strokeWidth="1.5" strokeLinecap="round" />
+        <path
+          d="M12.6 6.2C14.7 3.7 17.8 4.4 18.2 6.2C16.2 7.6 14 7.4 12.6 6.2Z"
+          fill="#3fa047"
+          stroke="#1f5b28"
+          strokeWidth="0.75"
+        />
+      </svg>
+    );
+  }
+
+  // Eichel (acorn)
+  return (
+    <svg viewBox="0 0 24 24" className="h-[26px] w-[26px]" fill="none" aria-hidden="true">
+      <path d="M12 3.2C12.5 4.4 12.4 5.5 12 6.5" stroke="#805030" strokeWidth="1.6" strokeLinecap="round" />
+      <path
+        d="M7.2 10.6C7 15.4 9.5 19.2 12 20.6C14.5 19.2 17 15.4 16.8 10.6H7.2Z"
+        fill="#b87132"
+        stroke="#633513"
+        strokeWidth="0.9"
+      />
+      <ellipse
+        cx="9.8"
+        cy="14.4"
+        rx="1.1"
+        ry="2.5"
+        transform="rotate(8 9.8 14.4)"
+        fill="#f9dec0"
+        fillOpacity="0.65"
+      />
+      <path
+        d="M5.8 10.8C6 6.8 8.8 5.8 12 5.8C15.2 5.8 18 6.8 18.2 10.8C14.2 12.2 9.8 12.2 5.8 10.8Z"
+        fill="#6b4226"
+        stroke="#3b2010"
+        strokeWidth="0.9"
+      />
+      <path
+        d="M8.2 7.4L10.4 11M11.2 6.6L13.4 11.2M14.4 7L16.1 10.6M15.8 7.4L13.6 11M12.8 6.6L10.6 11.2M9.6 7L7.9 10.6"
+        stroke="#d4a774"
+        strokeWidth="0.75"
+        strokeOpacity="0.62"
+      />
+    </svg>
+  );
+};

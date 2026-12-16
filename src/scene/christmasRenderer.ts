@@ -121,6 +121,8 @@ export interface RendererAmbientState {
   backdropCache: PainterlyBackdropCache | null;
   particles: EffectParticle[];
   warmth: number;
+  /** Smoothly interpolated snowfall intensity (0 = gentle calm snow, 1 = dense festive flurry with breeze) */
+  snowIntensity: number;
   parallax: ParallaxState;
   lastFrameTime: number;
 }
@@ -133,6 +135,7 @@ export function createAmbientState(): RendererAmbientState {
     backdropCache: null,
     particles: [],
     warmth: 0,
+    snowIntensity: 0,
     parallax: { x: 0, y: 0, targetX: 0, targetY: 0 },
     lastFrameTime: performance.now(),
   };
@@ -222,6 +225,25 @@ export function clientToStage(
   };
 }
 
+/** Shared screen-space moon coordinates & touch radius synchronized with sky parallax */
+export function getMoonScreenMetrics(
+  transform: StageTransform,
+  parallax?: ParallaxState
+): { x: number; y: number; radius: number; hitRadius: number } {
+  const p = parallax
+    ? computeParallaxLayerOffsets(parallax, transform.scale)
+    : ZERO_PARALLAX_OFFSETS;
+  const x =
+    Math.max(
+      transform.width * 0.17,
+      Math.min(transform.width * 0.3, transform.offsetX + 68 * transform.scale)
+    ) + p.skyX;
+  const y = Math.max(transform.height * 0.12, transform.offsetY + 114 * transform.scale) + p.skyY;
+  const radius = Math.max(20, 26 * transform.scale);
+  const hitRadius = Math.max(40, radius * 1.7);
+  return { x, y, radius, hitRadius };
+}
+
 export function computeTargetWarmth(scene: SceneState): number {
   const litCandles = scene.candles.reduce((acc, c) => acc + (c.lit ? 1 : 0), 0);
   const raw = (litCandles + (scene.starLit ? 2.2 : 0)) / 14.2;
@@ -248,9 +270,25 @@ export function stepAmbient(
   ambient.parallax.x += (targetPX - ambient.parallax.x) * parallaxLerp;
   ambient.parallax.y += (targetPY - ambient.parallax.y) * parallaxLerp;
 
-  const snowMultiplier = reducedMotion ? 0.25 : 1;
+  // Smoothly ramp snowfall intensity up/down when the user toggles the crescent moon
+  const targetSnowIntensity = scene.heavySnow ? 1 : 0;
+  const snowLerp = 1 - Math.exp(-dt * 1.65);
+  ambient.snowIntensity += (targetSnowIntensity - ambient.snowIntensity) * snowLerp;
+  if (Math.abs(targetSnowIntensity - ambient.snowIntensity) < 0.002) {
+    ambient.snowIntensity = targetSnowIntensity;
+  }
+
+  const fallMultiplier = reducedMotion ? 0.25 : 1 + ambient.snowIntensity * 0.92;
+  const windSwell = reducedMotion
+    ? 0
+    : ambient.snowIntensity * (0.048 + 0.016 * Math.sin(now * 0.00072));
+
   for (const flake of ambient.snow) {
-    flake.ny += flake.speedY * dt * snowMultiplier;
+    const layerWind = flake.layer === 0 ? 0.52 : flake.layer === 1 ? 0.88 : 1.28;
+    flake.ny += flake.speedY * dt * fallMultiplier;
+    if (windSwell > 0.0005) {
+      flake.nx = ((flake.nx + windSwell * layerWind * dt) % 1 + 1) % 1;
+    }
     if (flake.ny > 1.04) {
       flake.ny = -0.04;
       flake.nx = Math.random();
@@ -307,15 +345,39 @@ export function renderChristmasScene(
   const treeCenterScreenX = offsetX + TREE_CENTER_X * scale + p.foregroundX;
   const shiftedSnowBaseY = snowBaseY + p.foregroundY;
 
-  const moonX = Math.max(width * 0.17, Math.min(width * 0.30, offsetX + 68 * scale)) + p.skyX;
-  const moonY = Math.max(height * 0.12, offsetY + 114 * scale) + p.skyY;
-  const moonRadius = Math.max(20, 26 * scale);
+  const moon = getMoonScreenMetrics(
+    transform,
+    useDirectBackdrop ? undefined : ambient.parallax
+  );
+  const moonX = moon.x;
+  const moonY = moon.y;
+  const moonRadius = moon.radius;
+
+  // Brief crystalline ice-blue lunar flash on tap (~1.15s total)
+  let moonFlashBoost = 0;
+  if (!useDirectBackdrop && scene.moonFlashAt > 0) {
+    const elapsed = now - scene.moonFlashAt;
+    if (elapsed >= 0 && elapsed < 1150) {
+      if (elapsed < 140) {
+        moonFlashBoost = elapsed / 140;
+      } else {
+        const decay = (elapsed - 140) / 1010;
+        moonFlashBoost = Math.pow(1 - decay, 2.4);
+      }
+    }
+  }
+
+  const activeSnowIntensity = useDirectBackdrop
+    ? scene.heavySnow
+      ? 1
+      : 0
+    : ambient.snowIntensity;
 
   if (useDirectBackdrop) {
     // Direct unshifted composite for crisp 1080x1920 PNG export
     paintStaticPainterlyBackdrop(ctx, width, height, horizonY, snowBaseY, scale);
     drawPainterlyStars(ctx, ambient.skyStars, width, height, scale, t, 0, 0, 0, 0, 'all');
-    drawPainterlyCrescentMoon(ctx, moonX, moonY, moonRadius, t);
+    drawPainterlyCrescentMoon(ctx, moonX, moonY, moonRadius, t, 0);
   } else {
     ambient.backdropCache = getOrBuildPainterlyBackdrop(
       ambient.backdropCache,
@@ -342,7 +404,7 @@ export function renderChristmasScene(
     drawPainterlyStars(ctx, ambient.skyStars, width, height, scale, t, p.skyX, p.skyY, 0, 0, 'sky');
 
     // 3. Glowing pulsing crescent moon (locked to the deep sky plane)
-    drawPainterlyCrescentMoon(ctx, moonX, moonY, moonRadius, t);
+    drawPainterlyCrescentMoon(ctx, moonX, moonY, moonRadius, t, moonFlashBoost);
 
     // 4. Mid-far plane: Impressionistic frosted evergreen forest along the horizon
     ctx.drawImage(
@@ -364,7 +426,8 @@ export function renderChristmasScene(
       scale,
       t,
       p.farSnowX,
-      p.farSnowY
+      p.farSnowY,
+      activeSnowIntensity
     );
 
     // 6. Foreground ground plane: Layered sweeping blue snow meadow + snow glints
@@ -422,7 +485,19 @@ export function renderChristmasScene(
 
   if (useDirectBackdrop) {
     // Far fluffy snow layer behind tree for PNG export
-    drawFluffySnowLayer(ctx, ambient.snow, ambient.snowAtlas, 0, width, height, scale, t, 0, 0);
+    drawFluffySnowLayer(
+      ctx,
+      ambient.snow,
+      ambient.snowAtlas,
+      0,
+      width,
+      height,
+      scale,
+      t,
+      0,
+      0,
+      activeSnowIntensity
+    );
   }
 
   // Switch into normalized virtual tree stage coordinates (anchored to foreground depth plane)
@@ -478,7 +553,8 @@ export function renderChristmasScene(
     scale,
     t,
     p.midSnowX,
-    p.midSnowY
+    p.midSnowY,
+    activeSnowIntensity
   );
   drawFluffySnowLayer(
     ctx,
@@ -490,7 +566,8 @@ export function renderChristmasScene(
     scale,
     t,
     p.nearSnowX,
-    p.nearSnowY
+    p.nearSnowY,
+    activeSnowIntensity
   );
 
   // 18. Subtle cool midnight vignette framing the outer corners
@@ -989,6 +1066,30 @@ function drawTreetopStar(
   ctx.restore();
 }
 
+/**
+ * Vertical offset from the ornament's top hanging attachment point (thread or stem)
+ * down to its local drawing origin (0, 0). Returns 0 for centered ornaments like bows.
+ */
+function getOrnamentHangDrop(kind: PlacedOrnament['kind']): number {
+  switch (kind) {
+    case 'bauble':
+      return 16.5;
+    case 'angel':
+      return 17;
+    case 'apple':
+      return 15.5;
+    case 'acorn':
+      return 14;
+    case 'pinecone':
+      return 13.5;
+    case 'berries':
+      return 12.5;
+    case 'bow':
+    default:
+      return 0;
+  }
+}
+
 function drawOrnament(
   ctx: CanvasRenderingContext2D,
   orn: PlacedOrnament,
@@ -1005,21 +1106,33 @@ function drawOrnament(
   // Gentle pop-in scale in the first 160ms
   const pop = ageSec < 0.16 ? 0.68 + 0.32 * (1 - Math.pow(1 - ageSec / 0.16, 3)) : 1;
 
+  const hangDrop = getOrnamentHangDrop(orn.kind);
+  const bodyCenterY = orn.y + hangDrop * orn.scale;
+
   // Check proximity to nearest lit candle for warm specular reflection
   let localLight = warmth * 0.35;
   for (const c of scene.candles) {
     if (!c.lit) continue;
-    const dist = Math.hypot(c.x - orn.x, c.y - 16 - orn.y);
+    const dist = Math.hypot(c.x - orn.x, c.y - 16 - bodyCenterY);
     if (dist < 75) {
       localLight = Math.min(1, localLight + (1 - dist / 75) * 0.65);
     }
   }
 
   ctx.save();
-  ctx.translate(orn.x, orn.y - 10 * orn.scale);
-  ctx.rotate(swing + (orn.tilt || 0));
-  ctx.scale(orn.scale * pop, orn.scale * pop);
-  ctx.translate(0, 10);
+  if (hangDrop > 0) {
+    // Pivot directly at the tapped branch point so hanging ornaments dangle and swing below it
+    ctx.translate(orn.x, orn.y);
+    ctx.rotate(swing + (orn.tilt || 0));
+    ctx.scale(orn.scale * pop, orn.scale * pop);
+    ctx.translate(0, hangDrop);
+  } else {
+    // Bows sit centered directly on the branch
+    ctx.translate(orn.x, orn.y - 10 * orn.scale);
+    ctx.rotate(swing + (orn.tilt || 0));
+    ctx.scale(orn.scale * pop, orn.scale * pop);
+    ctx.translate(0, 10);
+  }
 
   if (orn.kind === 'bauble') {
     drawBaubleOrnament(ctx, orn, localLight);
@@ -1031,6 +1144,10 @@ function drawOrnament(
     drawPineconeOrnament(ctx, localLight);
   } else if (orn.kind === 'berries') {
     drawBerriesOrnament(ctx, localLight);
+  } else if (orn.kind === 'apple') {
+    drawAppleOrnament(ctx, localLight);
+  } else if (orn.kind === 'acorn') {
+    drawAcornOrnament(ctx, localLight);
   }
 
   ctx.restore();
@@ -1307,6 +1424,207 @@ function drawBerriesOrnament(ctx: CanvasRenderingContext2D, localLight: number):
     ctx.arc(bx - br * 0.34, by - br * 0.34, br * 0.28, 0, Math.PI * 2);
     ctx.fill();
   }
+
+  ctx.restore();
+}
+
+/** Glossy nostalgic crimson Christmas apple ornament with curved woody stem & emerald leaf */
+function drawAppleOrnament(ctx: CanvasRenderingContext2D, localLight: number): void {
+  ctx.save();
+
+  // Fine gold hanging thread from the branch
+  ctx.strokeStyle = 'rgba(232, 198, 114, 0.72)';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(0, -16);
+  ctx.lineTo(0, -10.5);
+  ctx.stroke();
+
+  // Subtle drop shadow against the spruce needles
+  ctx.fillStyle = 'rgba(10, 4, 8, 0.36)';
+  ctx.beginPath();
+  ctx.ellipse(1.2, 2.2, 9.6, 8.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Organic twin-lobed Christmas apple silhouette
+  const traceApple = () => {
+    ctx.beginPath();
+    ctx.moveTo(0, -7.2);
+    ctx.bezierCurveTo(-4.8, -10.2, -10.4, -6.2, -9.8, 0.8);
+    ctx.bezierCurveTo(-9.3, 6.9, -4.6, 10.6, -1.2, 9.8);
+    ctx.quadraticCurveTo(0, 9.1, 1.2, 9.8);
+    ctx.bezierCurveTo(4.6, 10.6, 9.3, 6.9, 9.8, 0.8);
+    ctx.bezierCurveTo(10.4, -6.2, 4.8, -10.2, 0, -7.2);
+    ctx.closePath();
+  };
+
+  // Rich crimson orchard apple shading catching warm candlelight
+  traceApple();
+  const appleGrad = ctx.createRadialGradient(-3.6, -3.2, 1.1, 0, 1.0, 11.4);
+  appleGrad.addColorStop(0, localLight > 0.25 ? '#ff9885' : '#f26a63');
+  appleGrad.addColorStop(0.28, '#d91f2e');
+  appleGrad.addColorStop(0.76, '#96101c');
+  appleGrad.addColorStop(1, '#52060e');
+  ctx.fillStyle = appleGrad;
+  ctx.fill();
+
+  // Subtle warm golden-russet orchard cheek blush
+  ctx.save();
+  traceApple();
+  ctx.clip();
+  const blush = ctx.createRadialGradient(4.6, 2.8, 0.5, 4.6, 2.8, 6.4);
+  blush.addColorStop(0, `rgba(255, 210, 105, ${(0.28 + localLight * 0.22).toFixed(3)})`);
+  blush.addColorStop(1, 'rgba(255, 190, 90, 0)');
+  ctx.fillStyle = blush;
+  ctx.fillRect(-11, -11, 22, 22);
+  ctx.restore();
+
+  // Stem cavity dimple
+  ctx.strokeStyle = 'rgba(72, 12, 16, 0.58)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.arc(0, -6.6, 2.4, 0.15 * Math.PI, 0.85 * Math.PI);
+  ctx.stroke();
+
+  // Crisp glossy specular reflection along the left shoulder
+  ctx.fillStyle = `rgba(255, 248, 240, ${(0.68 + localLight * 0.22).toFixed(3)})`;
+  ctx.beginPath();
+  ctx.ellipse(-4.3, -2.5, 2.5, 1.3, -0.62, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
+  ctx.beginPath();
+  ctx.arc(-5.6, -4.2, 0.85, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Curved woody apple stem
+  ctx.strokeStyle = '#5a321a';
+  ctx.lineWidth = 1.65;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, -6.8);
+  ctx.quadraticCurveTo(0.4, -10.5, 2.2, -12.6);
+  ctx.stroke();
+
+  // Delicate emerald apple leaf tucked beside the stem
+  const leafGrad = ctx.createLinearGradient(0.8, -10, 7.6, -12.2);
+  leafGrad.addColorStop(0, '#1e5b2f');
+  leafGrad.addColorStop(0.55, localLight > 0.25 ? '#4ca34b' : '#35843c');
+  leafGrad.addColorStop(1, '#266731');
+  ctx.fillStyle = leafGrad;
+  ctx.beginPath();
+  ctx.moveTo(0.8, -9.2);
+  ctx.quadraticCurveTo(4.2, -13.6, 8.2, -11.4);
+  ctx.quadraticCurveTo(5.2, -7.4, 0.8, -9.2);
+  ctx.closePath();
+  ctx.fill();
+
+  // Fine sunlit central leaf vein
+  ctx.strokeStyle = 'rgba(218, 246, 178, 0.52)';
+  ctx.lineWidth = 0.65;
+  ctx.beginPath();
+  ctx.moveTo(1.5, -9.5);
+  ctx.quadraticCurveTo(4.5, -10.8, 7.2, -11.2);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+/** Woodland golden-chestnut acorn ornament with sculpted cross-hatched cupule cap */
+function drawAcornOrnament(ctx: CanvasRenderingContext2D, localLight: number): void {
+  ctx.save();
+
+  // Subtle drop shadow against the spruce needles
+  ctx.fillStyle = 'rgba(6, 12, 8, 0.36)';
+  ctx.beginPath();
+  ctx.ellipse(1.1, 2.4, 7.4, 10.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Short woody oak twig stem at crown
+  ctx.strokeStyle = '#472a16';
+  ctx.lineWidth = 1.75;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, -14.2);
+  ctx.quadraticCurveTo(0.6, -12.2, 0, -9.6);
+  ctx.stroke();
+
+  // Plump glossy chestnut acorn nut tapering to its natural pointed tip
+  ctx.beginPath();
+  ctx.moveTo(-6.3, -2.5);
+  ctx.bezierCurveTo(-6.7, 3.8, -3.5, 9.2, 0, 11.4);
+  ctx.bezierCurveTo(3.5, 9.2, 6.7, 3.8, 6.3, -2.5);
+  ctx.closePath();
+
+  const nutGrad = ctx.createRadialGradient(-2.6, 1.2, 0.9, 0.4, 2.6, 10.2);
+  nutGrad.addColorStop(0, localLight > 0.25 ? '#e6ad63' : '#d2934c');
+  nutGrad.addColorStop(0.36, '#a96328');
+  nutGrad.addColorStop(0.8, '#6a3814');
+  nutGrad.addColorStop(1, '#3e1e0a');
+  ctx.fillStyle = nutGrad;
+  ctx.fill();
+
+  // Crisp pointed tip nib
+  ctx.strokeStyle = '#3b1c09';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(0, 10.8);
+  ctx.lineTo(0, 12.2);
+  ctx.stroke();
+
+  // Vertical glossy specular sheen along the left cheek of the nut
+  ctx.fillStyle = `rgba(255, 240, 210, ${(0.45 + localLight * 0.28).toFixed(3)})`;
+  ctx.beginPath();
+  ctx.ellipse(-2.9, 2.4, 1.35, 3.6, 0.14, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Sculpted overlapping oak cupule cap
+  const traceCap = () => {
+    ctx.beginPath();
+    ctx.moveTo(-7.8, -2.8);
+    ctx.quadraticCurveTo(-7.6, -10.2, 0, -10.2);
+    ctx.quadraticCurveTo(7.6, -10.2, 7.8, -2.8);
+    ctx.quadraticCurveTo(0, -0.5, -7.8, -2.8);
+    ctx.closePath();
+  };
+
+  traceCap();
+  const capGrad = ctx.createLinearGradient(-7, -10, 7, -1.5);
+  capGrad.addColorStop(0, '#7c5032');
+  capGrad.addColorStop(0.5, '#5b3720');
+  capGrad.addColorStop(1, '#361e10');
+  ctx.fillStyle = capGrad;
+  ctx.fill();
+
+  // Woven diamond scale texture clipped neatly inside the acorn cap
+  ctx.save();
+  traceCap();
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(28, 14, 6, 0.58)';
+  ctx.lineWidth = 0.75;
+  for (let x = -11; x <= 11; x += 3.1) {
+    ctx.beginPath();
+    ctx.moveTo(x, -11);
+    ctx.lineTo(x + 6.5, -0.5);
+    ctx.moveTo(x, -11);
+    ctx.lineTo(x - 6.5, -0.5);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = `rgba(225, 186, 134, ${(0.28 + localLight * 0.2).toFixed(3)})`;
+  ctx.lineWidth = 0.55;
+  for (let x = -8; x <= 8; x += 3.1) {
+    ctx.beginPath();
+    ctx.moveTo(x - 1.2, -4.5);
+    ctx.lineTo(x, -3.5);
+    ctx.lineTo(x + 1.2, -4.5);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Crisp rim outline along the bottom edge of the cap
+  traceCap();
+  ctx.strokeStyle = 'rgba(34, 18, 9, 0.75)';
+  ctx.lineWidth = 0.75;
+  ctx.stroke();
 
   ctx.restore();
 }

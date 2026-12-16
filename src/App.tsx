@@ -10,6 +10,7 @@ import {
   computeStageTransform,
   createAmbientState,
   exportSceneToPngBlob,
+  getMoonScreenMetrics,
   renderChristmasScene,
   RendererAmbientState,
   spawnCandleSmoke,
@@ -49,6 +50,8 @@ function createInitialScene(): SceneState {
     garlandStyle: 0,
     garlandChangedAt: 0,
     greetingOpened: false,
+    heavySnow: false,
+    moonFlashAt: 0,
   };
 }
 
@@ -69,7 +72,7 @@ export default function App() {
 
   const [activeTool, setActiveTool] = useState<DecorationTool>(null);
   const [baublePalette, setBaublePalette] = useState<BaublePaletteId>('mix');
-  const [natureVariant, setNatureVariant] = useState<NatureVariant>('mix');
+  const [natureVariant, setNatureVariant] = useState<NatureVariant>('pinecone');
   const [scene, setScene] = useState<SceneState>(createInitialScene);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
 
@@ -174,7 +177,7 @@ export default function App() {
       const nextState = soundEngine.selectTrack(trackIndex);
       const track = BACKGROUND_MUSIC_TRACKS[trackIndex];
       if (nextState.isPlaying && track) {
-        showToast(`${track.label} läuft`);
+        showToast(track.label);
       } else {
         showToast('Musik pausiert');
       }
@@ -248,6 +251,8 @@ export default function App() {
       if (!canvas) return;
 
       const rect = canvas.getBoundingClientRect();
+      const localX = e.clientX - rect.left;
+      const localY = e.clientY - rect.top;
       const { x, y } = clientToStage(
         e.clientX,
         e.clientY,
@@ -257,6 +262,36 @@ export default function App() {
       );
       const now = performance.now();
       const currentScene = sceneRef.current;
+
+      // 0. Priority: Crescent Moon Snowfall Toggle (works even while a decoration tool is active)
+      const moon = getMoonScreenMetrics(transformRef.current, ambientRef.current?.parallax);
+      if (Math.hypot(localX - moon.x, localY - moon.y) <= moon.hitRadius) {
+        const nextHeavySnow = !currentScene.heavySnow;
+        setScene((prev) => ({
+          ...prev,
+          heavySnow: nextHeavySnow,
+          moonFlashAt: now,
+        }));
+        soundEngine.playMoonSnowToggle(nextHeavySnow);
+        if (ambientRef.current) {
+          const moonStagePos = clientToStage(
+            rect.left + moon.x,
+            rect.top + moon.y,
+            rect,
+            transformRef.current,
+            ambientRef.current.parallax
+          );
+          spawnSparkles(
+            ambientRef.current,
+            moonStagePos.x,
+            moonStagePos.y,
+            nextHeavySnow ? 16 : 10,
+            now,
+            '#c8f4ff'
+          );
+        }
+        return;
+      }
 
       // 1. Priority: Special heirloom greeting gift under the tree
       const sgHalfW = SPECIAL_GIFT.width * 0.5 + SPECIAL_GIFT.hitPadding;
@@ -368,16 +403,25 @@ export default function App() {
           }
           soundEngine.playBaublePlace();
         } else if (activeTool === 'nature') {
-          kind =
-            natureVariant === 'mix'
-              ? Math.random() < 0.5
-                ? 'pinecone'
-                : 'berries'
-              : natureVariant;
-          color = kind === 'berries' ? '#df1d2b' : '#6a3c24';
-          accentColor = kind === 'berries' ? '#fff4ee' : '#c6986d';
-          tilt = (Math.random() - 0.5) * 0.44;
-          soundEngine.playNaturePlace(kind === 'berries');
+          kind = natureVariant;
+          if (kind === 'berries') {
+            color = '#df1d2b';
+            accentColor = '#fff4ee';
+            tilt = (Math.random() - 0.5) * 0.44;
+          } else if (kind === 'apple') {
+            color = '#cf1e2c';
+            accentColor = '#2f7a3f';
+            tilt = (Math.random() - 0.5) * 0.22;
+          } else if (kind === 'acorn') {
+            color = '#a3622b';
+            accentColor = '#55331d';
+            tilt = (Math.random() - 0.5) * 0.36;
+          } else {
+            color = '#6a3c24';
+            accentColor = '#c6986d';
+            tilt = (Math.random() - 0.5) * 0.4;
+          }
+          soundEngine.playNaturePlace(kind);
         } else if (activeTool === 'angel') {
           color = '#f8f0dc';
           accentColor = '#e9c367';
@@ -415,7 +459,8 @@ export default function App() {
         setUndoStack((prev) => [...prev, { type: 'ornament', id }]);
 
         if (ambientRef.current) {
-          spawnSparkles(ambientRef.current, placeX, placeY, 6, now, '#fff1bd');
+          const sparkleOffsetY = activeTool === 'bow' ? 0 : 14;
+          spawnSparkles(ambientRef.current, placeX, placeY + sparkleOffsetY, 6, now, '#fff1bd');
         }
         return;
       }
@@ -631,6 +676,7 @@ export default function App() {
           baublePalette={baublePalette}
           natureVariant={natureVariant}
           garlandStyle={scene.garlandStyle}
+          paused={letterOpen || resetConfirmOpen}
           onSelectTool={setActiveTool}
           onSelectBaublePalette={setBaublePalette}
           onSelectNatureVariant={setNatureVariant}
@@ -660,7 +706,7 @@ export default function App() {
               Schmuck zurücksetzen?
             </h2>
             <p className="text-[14px] text-[#cfd9eb]/85 mb-6 leading-relaxed">
-              Kugeln, Zapfen, Beeren, Engel, Schleifen, Girlanden und Geschenke werden vom Baum
+              Kugeln, Naturschmuck, Engel, Schleifen, Girlanden und Geschenke werden vom Baum
               entfernt.
             </p>
             <div className="flex items-center gap-3">

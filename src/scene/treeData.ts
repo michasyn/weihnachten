@@ -1,4 +1,4 @@
-import { BaublePaletteId, CandleState } from '../types';
+import { BaublePaletteId, CandleState, NatureVariant } from '../types';
 
 /**
  * Virtual stage dimensions centered on the Christmas tree.
@@ -187,10 +187,11 @@ export const BAUBLE_PALETTES: BaubleSwatch[] = [
   },
 ];
 
-export const NATURE_OPTIONS: Array<{ id: 'mix' | 'pinecone' | 'berries'; label: string }> = [
-  { id: 'mix', label: 'Mix' },
+export const NATURE_OPTIONS: Array<{ id: NatureVariant; label: string }> = [
   { id: 'pinecone', label: 'Zapfen' },
   { id: 'berries', label: 'Beeren' },
+  { id: 'apple', label: 'Äpfel' },
+  { id: 'acorn', label: 'Eicheln' },
 ];
 
 export const GIFT_STYLES: Array<{

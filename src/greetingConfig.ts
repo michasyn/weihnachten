@@ -23,17 +23,17 @@ export interface BackgroundMusicTrack {
 export const BACKGROUND_MUSIC_TRACKS: readonly BackgroundMusicTrack[] = [
   {
     id: 1,
-    label: 'Musikstück 1',
+    label: 'Leise rieselt der Schnee - Ambient',
     src: './assets/aistudio/christmas-01_a2f3b4a4.mp3',
   },
   {
     id: 2,
-    label: 'Musikstück 2',
+    label: 'Christmas Jazz',
     src: './assets/aistudio/christmas-02_3d3128fa.mp3',
   },
   {
     id: 3,
-    label: 'Musikstück 3',
+    label: 'Fröhliche Weihnacht - Chillhop',
     src: './assets/aistudio/christmas-03_9c7ce399.mp3',
   },
 ];
