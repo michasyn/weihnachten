@@ -130,11 +130,20 @@ export function computeParallaxLayerOffsets(
   };
 }
 
+export interface TreeStageCompositeCache {
+  mainCanvas: HTMLCanvasElement;
+  frontGiftsCanvas: HTMLCanvasElement | null;
+  hasFrontGifts: boolean;
+  cacheScale: number;
+  key: string;
+}
+
 export interface RendererAmbientState {
   snow: FluffySnowFlake[];
   snowAtlas: FluffySnowAtlas;
   skyStars: PainterlyStar[];
   backdropCache: PainterlyBackdropCache | null;
+  treeCompositeCache: TreeStageCompositeCache | null;
   particles: EffectParticle[];
   magic: MagicSceneState;
   warmth: number;
@@ -150,6 +159,7 @@ export function createAmbientState(): RendererAmbientState {
     snowAtlas: createFluffySnowAtlas(),
     skyStars: createPainterlyStars(),
     backdropCache: null,
+    treeCompositeCache: null,
     particles: [],
     magic: createMagicState(),
     warmth: 0,
@@ -393,6 +403,9 @@ export function renderChristmasScene(
   const moonX = moon.x;
   const moonY = moon.y;
   const moonRadius = moon.radius;
+  const moonBaseX = moonX - p.skyX;
+  const moonBaseY = moonY - p.skyY;
+  const starBaseY = offsetY + STAR_POS.y * scale;
 
   // Brief crystalline ice-blue lunar flash on tap (~1.15s total)
   let moonFlashBoost = 0;
@@ -420,7 +433,7 @@ export function renderChristmasScene(
     drawAuroraBorealis(ctx, width, height, horizonY, scale, t, ambient.magic, 0, 0);
     drawPainterlyStars(ctx, ambient.skyStars, width, height, scale, t, 0, 0, 0, 0, 'all');
     drawPainterlyCrescentMoon(ctx, moonX, moonY, moonRadius, t, 0);
-    drawSleighFlyby(ctx, ambient.magic, width, height, scale, now, 0, 0);
+    drawSleighFlyby(ctx, ambient.magic, width, height, scale, now, 0, 0, moonBaseX, moonBaseY, starBaseY);
     drawSnowFireflies(ctx, ambient.magic, width, snowBaseY, scale, t, 0, 0);
   } else {
     ambient.backdropCache = getOrBuildPainterlyBackdrop(
@@ -453,8 +466,20 @@ export function renderChristmasScene(
     // 3. Glowing pulsing crescent moon (locked to the deep sky plane)
     drawPainterlyCrescentMoon(ctx, moonX, moonY, moonRadius, t, moonFlashBoost);
 
-    // 3b. Santa's sleigh & leaping reindeer silhouette gliding past the moon
-    drawSleighFlyby(ctx, ambient.magic, width, height, scale, now, p.skyX, p.skyY);
+    // 3b. Santa's sleigh & leaping reindeer silhouette gliding through the moon & past the treetop
+    drawSleighFlyby(
+      ctx,
+      ambient.magic,
+      width,
+      height,
+      scale,
+      now,
+      p.skyX,
+      p.skyY,
+      moonBaseX,
+      moonBaseY,
+      starBaseY
+    );
 
     // 3c. Catchable golden shooting stars & stardust wish bursts
     drawShootingStars(ctx, ambient.magic, width, height, scale, now, p.skyX, p.skyY);
@@ -520,31 +545,19 @@ export function renderChristmasScene(
 
   // 7. Localized warm candlelight glow ONLY on the immediate snow directly under the tree
   if (warmth > 0.01) {
+    const glowSprite = getEffectSprites().warmGlow;
+    const rx = 172 * scale;
+    const ry = 62 * scale;
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
-    const snowGlow = ctx.createRadialGradient(
-      treeCenterScreenX,
-      shiftedSnowBaseY + 20 * scale,
-      8 * scale,
-      treeCenterScreenX,
-      shiftedSnowBaseY + 22 * scale,
-      165 * scale
+    ctx.globalAlpha = Math.min(1, warmth * 0.42);
+    ctx.drawImage(
+      glowSprite,
+      treeCenterScreenX - rx,
+      shiftedSnowBaseY + 20 * scale - ry,
+      rx * 2,
+      ry * 2
     );
-    snowGlow.addColorStop(0, `rgba(255, 206, 118, ${(warmth * 0.34).toFixed(3)})`);
-    snowGlow.addColorStop(0.5, `rgba(255, 174, 82, ${(warmth * 0.13).toFixed(3)})`);
-    snowGlow.addColorStop(1, 'rgba(255, 155, 65, 0)');
-    ctx.fillStyle = snowGlow;
-    ctx.beginPath();
-    ctx.ellipse(
-      treeCenterScreenX,
-      shiftedSnowBaseY + 20 * scale,
-      172 * scale,
-      62 * scale,
-      0,
-      0,
-      Math.PI * 2
-    );
-    ctx.fill();
     ctx.restore();
   }
 
@@ -575,35 +588,63 @@ export function renderChristmasScene(
     drawTreeAmbientGlow(ctx, warmth, t);
   }
 
-  // 9. Soft grounding snow shadow beneath the rounded evergreen hem
-  drawTreeSnowShadow(ctx, warmth);
+  if (useDirectBackdrop) {
+    // Direct full-resolution vector composite for crisp 1080x1920 PNG export
+    drawTreeSnowShadow(ctx, warmth);
+    drawChristmasTreeFoliage(ctx, warmth);
+    if (scene.garlandStyle > 0) {
+      drawGarlands(ctx, scene.garlandStyle, scene.garlandChangedAt, now, warmth, t);
+    }
+    for (const ornament of scene.ornaments) {
+      drawOrnament(ctx, ornament, scene, warmth, now);
+    }
+    for (const candle of scene.candles) {
+      drawCandle(ctx, candle, now, t);
+    }
+    drawTreetopStar(ctx, scene.starLit, scene.starChangedAt, now, t);
+    drawAllGifts(ctx, scene.gifts, warmth, now, t, scene.greetingOpened);
+  } else {
+    // Live cached composite: static tree, shadow, revealed ribbon/bead garlands, settled ornaments & settled gifts
+    // render in ONE fast texture blit instead of re-vectorizing dozens of ornaments 33x/second!
+    const liveSplit = updateAndDrawCachedTreeStage(ctx, scene, ambient, scale, warmth, now);
 
-  // 10. Lush multi-tiered Christmas tree
-  drawChristmasTreeFoliage(ctx, warmth);
+    // Animated garlands (Style 3 fairy lights, or Style 1/2 during their initial 420ms reveal sweep)
+    if (liveSplit.drawLiveGarland) {
+      drawGarlands(ctx, scene.garlandStyle, scene.garlandChangedAt, now, warmth, t);
+    }
 
-  // 11. Draped garlands (if active)
-  if (scene.garlandStyle > 0) {
-    drawGarlands(ctx, scene.garlandStyle, scene.garlandChangedAt, now, warmth, t);
-  }
+    // Only freshly-placed ornaments still completing their brief 3.6s pendulum swing draw live
+    for (let i = 0; i < liveSplit.activeOrnaments.length; i++) {
+      drawOrnament(ctx, liveSplit.activeOrnaments[i], scene, warmth, now);
+    }
 
-  // 12. Placed tree ornaments (baubles, nature, angels, bows)
-  for (const ornament of scene.ornaments) {
-    drawOrnament(ctx, ornament, scene, warmth, now);
-  }
+    // 13. 12 Fixed Candles + local golden light pools
+    for (let i = 0; i < scene.candles.length; i++) {
+      drawCandle(ctx, scene.candles[i], now, t);
+    }
 
-  // 13. 12 Fixed Candles + local golden light pools
-  for (const candle of scene.candles) {
-    drawCandle(ctx, candle, now, t);
-  }
+    // 14. Treetop Star (pre-rendered metallic sprites + rotating starburst)
+    drawTreetopStar(ctx, scene.starLit, scene.starChangedAt, now, t);
 
-  // 14. Treetop Star
-  drawTreetopStar(ctx, scene.starLit, scene.starChangedAt, now, t);
+    // 15. Gifts layered around the special heirloom greeting gift
+    for (let i = 0; i < liveSplit.activeBackGifts.length; i++) {
+      drawUserGift(ctx, liveSplit.activeBackGifts[i], warmth, now);
+    }
+    drawSpecialGreetingGift(ctx, warmth, t, scene.greetingOpened);
+    if (liveSplit.frontGiftsCanvas) {
+      ctx.drawImage(
+        liveSplit.frontGiftsCanvas,
+        TREE_CACHE_X,
+        FRONT_GIFTS_CACHE_Y,
+        TREE_CACHE_W,
+        FRONT_GIFTS_CACHE_H
+      );
+    }
+    for (let i = 0; i < liveSplit.activeFrontGifts.length; i++) {
+      drawUserGift(ctx, liveSplit.activeFrontGifts[i], warmth, now);
+    }
 
-  // 15. Gifts under the tree (user gifts + special heirloom greeting gift sorted by depth)
-  drawAllGifts(ctx, scene.gifts, warmth, now, t, scene.greetingOpened);
-
-  // 15b. Tree-anchored magic overlays (3-angel golden crown halo & wish shimmer wave)
-  if (!useDirectBackdrop) {
+    // 15b. Tree-anchored magic overlays (3-angel golden crown halo & wish shimmer wave)
     drawTreeMagicOverlays(ctx, ambient.magic, now, t);
   }
 
@@ -646,15 +687,370 @@ export function renderChristmasScene(
   ctx.restore();
 }
 
+const TREE_CACHE_X = 0;
+const TREE_CACHE_Y = 92;
+const TREE_CACHE_W = 400;
+const TREE_CACHE_H = 588;
+const FRONT_GIFTS_CACHE_Y = 530;
+const FRONT_GIFTS_CACHE_H = 150;
+const ORNAMENT_SETTLE_MS = 3650;
+const GIFT_SETTLE_MS = 500;
+const GARLAND_SETTLE_MS = 440;
+
+interface LiveStageSplit {
+  drawLiveGarland: boolean;
+  activeOrnaments: PlacedOrnament[];
+  activeBackGifts: PlacedGift[];
+  activeFrontGifts: PlacedGift[];
+  frontGiftsCanvas: HTMLCanvasElement | null;
+}
+
+/**
+ * Composites all static tree-stage elements (ground shadow, dual-layer spruce tree,
+ * static garlands, settled ornaments, and settled gifts) into cached offscreen canvases
+ * and rebakes only when lighting, decorations, or viewport scale actually change.
+ */
+function updateAndDrawCachedTreeStage(
+  ctx: CanvasRenderingContext2D,
+  scene: SceneState,
+  ambient: RendererAmbientState,
+  stageScale: number,
+  warmth: number,
+  now: number
+): LiveStageSplit {
+  const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 1.5) : 1;
+  const cacheScale = Math.min(2, Math.max(1.25, Math.round(stageScale * dpr * 4) / 4));
+  const warmthStep = Math.round(warmth * 24);
+  const quantizedWarmth = warmthStep / 24;
+
+  let litMask = 0;
+  for (let i = 0; i < scene.candles.length; i++) {
+    if (scene.candles[i].lit) litMask |= 1 << i;
+  }
+
+  const garlandIsStatic =
+    (scene.garlandStyle === 1 || scene.garlandStyle === 2) &&
+    now - scene.garlandChangedAt >= GARLAND_SETTLE_MS;
+  const drawLiveGarland = scene.garlandStyle > 0 && !garlandIsStatic;
+
+  const settledOrnaments: PlacedOrnament[] = [];
+  const activeOrnaments: PlacedOrnament[] = [];
+  let ornHash = 0;
+  for (let i = 0; i < scene.ornaments.length; i++) {
+    const o = scene.ornaments[i];
+    if (now - o.placedAt >= ORNAMENT_SETTLE_MS) {
+      settledOrnaments.push(o);
+      ornHash =
+        (Math.imul(ornHash, 31) ^
+          (Math.round(o.x * 10) + Math.imul(Math.round(o.y * 10), 17) + (o.placedAt | 0))) |
+        0;
+    } else {
+      activeOrnaments.push(o);
+    }
+  }
+
+  const settledBackGifts: PlacedGift[] = [];
+  const settledFrontGifts: PlacedGift[] = [];
+  const activeBackGifts: PlacedGift[] = [];
+  const activeFrontGifts: PlacedGift[] = [];
+  let backGiftHash = 0;
+  let frontGiftHash = 0;
+
+  for (let i = 0; i < scene.gifts.length; i++) {
+    const g = scene.gifts[i];
+    const settled = now - g.placedAt >= GIFT_SETTLE_MS;
+    const isFront = g.y >= SPECIAL_GIFT.y;
+    if (settled) {
+      const h =
+        (Math.round(g.x * 10) + Math.imul(Math.round(g.y * 10), 19) + (g.placedAt | 0)) | 0;
+      if (isFront) {
+        settledFrontGifts.push(g);
+        frontGiftHash = (Math.imul(frontGiftHash, 31) ^ h) | 0;
+      } else {
+        settledBackGifts.push(g);
+        backGiftHash = (Math.imul(backGiftHash, 31) ^ h) | 0;
+      }
+    } else if (isFront) {
+      activeFrontGifts.push(g);
+    } else {
+      activeBackGifts.push(g);
+    }
+  }
+
+  if (activeBackGifts.length > 1) activeBackGifts.sort((a, b) => a.y - b.y);
+  if (activeFrontGifts.length > 1) activeFrontGifts.sort((a, b) => a.y - b.y);
+
+  const key = `${cacheScale}|${warmthStep}|${litMask}|${garlandIsStatic ? scene.garlandStyle : 0}|${settledOrnaments.length}:${ornHash}|${settledBackGifts.length}:${backGiftHash}|${settledFrontGifts.length}:${frontGiftHash}`;
+
+  let cache = ambient.treeCompositeCache;
+  if (!cache || cache.key !== key) {
+    const mainCanvas = cache ? cache.mainCanvas : document.createElement('canvas');
+    const targetW = Math.round(TREE_CACHE_W * cacheScale);
+    const targetH = Math.round(TREE_CACHE_H * cacheScale);
+    if (mainCanvas.width !== targetW || mainCanvas.height !== targetH) {
+      mainCanvas.width = targetW;
+      mainCanvas.height = targetH;
+    }
+
+    const mCtx = mainCanvas.getContext('2d');
+    if (mCtx) {
+      mCtx.setTransform(1, 0, 0, 1, 0, 0);
+      mCtx.clearRect(0, 0, targetW, targetH);
+      mCtx.setTransform(cacheScale, 0, 0, cacheScale, -TREE_CACHE_X * cacheScale, -TREE_CACHE_Y * cacheScale);
+
+      drawTreeSnowShadow(mCtx, quantizedWarmth);
+      drawChristmasTreeFoliage(mCtx, quantizedWarmth);
+      if (garlandIsStatic) {
+        drawGarlands(mCtx, scene.garlandStyle, 0, GARLAND_SETTLE_MS + 1000, quantizedWarmth, 0);
+      }
+      for (let i = 0; i < settledOrnaments.length; i++) {
+        drawOrnament(mCtx, settledOrnaments[i], scene, quantizedWarmth, now);
+      }
+      if (settledBackGifts.length > 0) {
+        settledBackGifts.sort((a, b) => a.y - b.y);
+        for (let i = 0; i < settledBackGifts.length; i++) {
+          drawUserGift(mCtx, settledBackGifts[i], quantizedWarmth, now);
+        }
+      }
+    }
+
+    let frontGiftsCanvas = cache ? cache.frontGiftsCanvas : null;
+    const hasFrontGifts = settledFrontGifts.length > 0;
+    if (hasFrontGifts) {
+      if (!frontGiftsCanvas) {
+        frontGiftsCanvas = document.createElement('canvas');
+      }
+      const fgW = Math.round(TREE_CACHE_W * cacheScale);
+      const fgH = Math.round(FRONT_GIFTS_CACHE_H * cacheScale);
+      if (frontGiftsCanvas.width !== fgW || frontGiftsCanvas.height !== fgH) {
+        frontGiftsCanvas.width = fgW;
+        frontGiftsCanvas.height = fgH;
+      }
+      const fCtx = frontGiftsCanvas.getContext('2d');
+      if (fCtx) {
+        fCtx.setTransform(1, 0, 0, 1, 0, 0);
+        fCtx.clearRect(0, 0, fgW, fgH);
+        fCtx.setTransform(
+          cacheScale,
+          0,
+          0,
+          cacheScale,
+          -TREE_CACHE_X * cacheScale,
+          -FRONT_GIFTS_CACHE_Y * cacheScale
+        );
+        settledFrontGifts.sort((a, b) => a.y - b.y);
+        for (let i = 0; i < settledFrontGifts.length; i++) {
+          drawUserGift(fCtx, settledFrontGifts[i], quantizedWarmth, now);
+        }
+      }
+    }
+
+    cache = {
+      mainCanvas,
+      frontGiftsCanvas,
+      hasFrontGifts,
+      cacheScale,
+      key,
+    };
+    ambient.treeCompositeCache = cache;
+  }
+
+  ctx.drawImage(cache.mainCanvas, TREE_CACHE_X, TREE_CACHE_Y, TREE_CACHE_W, TREE_CACHE_H);
+
+  return {
+    drawLiveGarland,
+    activeOrnaments,
+    activeBackGifts,
+    activeFrontGifts,
+    frontGiftsCanvas: cache.hasFrontGifts ? cache.frontGiftsCanvas : null,
+  };
+}
+
 interface EffectSpriteCache {
   warmGlow: HTMLCanvasElement;
   goldBead: HTMLCanvasElement;
   candleBody: HTMLCanvasElement;
   starburst: HTMLCanvasElement;
+  starUnlit: HTMLCanvasElement;
+  starLit: HTMLCanvasElement;
+  specialGiftBody: HTMLCanvasElement;
   vignette: HTMLCanvasElement;
 }
 
 let cachedEffectSprites: EffectSpriteCache | null = null;
+
+function createMetallicStarSprite(isLit: boolean): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  const outerR = 25;
+  const innerR = 9.2;
+  ctx.save();
+  ctx.scale(2, 2);
+  ctx.translate(32, 32);
+
+  // Gleaming metallic tubular socket stem resting on the spruce tip
+  const stemGrad = ctx.createLinearGradient(-3.5, 8, 3.5, 22);
+  stemGrad.addColorStop(0, '#6e4c14');
+  stemGrad.addColorStop(0.45, '#f6df98');
+  stemGrad.addColorStop(0.8, '#9b6e22');
+  stemGrad.addColorStop(1, '#583b0e');
+  ctx.fillStyle = stemGrad;
+  ctx.beginPath();
+  ctx.roundRect(-2.6, 8, 5.2, 15.5, 1.5);
+  ctx.fill();
+
+  for (let i = 0; i < 5; i++) {
+    const aOuter = -Math.PI / 2 + (i * Math.PI * 2) / 5;
+    const aPrev = aOuter - Math.PI / 5;
+    const aNext = aOuter + Math.PI / 5;
+
+    const ox = Math.cos(aOuter) * outerR;
+    const oy = Math.sin(aOuter) * outerR;
+    const px = Math.cos(aPrev) * innerR;
+    const py = Math.sin(aPrev) * innerR;
+    const nx = Math.cos(aNext) * innerR;
+    const ny = Math.sin(aNext) * innerR;
+
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(px, py);
+    ctx.lineTo(ox, oy);
+    ctx.closePath();
+    const brightGrad = ctx.createLinearGradient(0, 0, ox, oy);
+    brightGrad.addColorStop(0, isLit ? '#fff9d6' : '#f2dd9e');
+    brightGrad.addColorStop(0.6, isLit ? '#ffe588' : '#d6b05c');
+    brightGrad.addColorStop(1, isLit ? '#fff4be' : '#b78936');
+    ctx.fillStyle = brightGrad;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(ox, oy);
+    ctx.lineTo(nx, ny);
+    ctx.closePath();
+    const darkGrad = ctx.createLinearGradient(0, 0, ox, oy);
+    darkGrad.addColorStop(0, isLit ? '#d79626' : '#8d621d');
+    darkGrad.addColorStop(0.7, isLit ? '#9c6412' : '#5e3d0c');
+    darkGrad.addColorStop(1, isLit ? '#c48622' : '#7b5216');
+    ctx.fillStyle = darkGrad;
+    ctx.fill();
+
+    ctx.strokeStyle = isLit ? 'rgba(255, 252, 224, 0.8)' : 'rgba(246, 225, 162, 0.45)';
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(ox, oy);
+    ctx.stroke();
+  }
+
+  const centerGlow = ctx.createRadialGradient(0, 0, 0.8, 0, 0, 9);
+  centerGlow.addColorStop(0, isLit ? '#ffffff' : '#fff0be');
+  centerGlow.addColorStop(0.55, isLit ? 'rgba(255, 236, 152, 0.55)' : 'rgba(235, 198, 108, 0.22)');
+  centerGlow.addColorStop(1, 'rgba(255, 226, 128, 0)');
+  ctx.fillStyle = centerGlow;
+  ctx.beginPath();
+  ctx.arc(0, 0, 9, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+  return canvas;
+}
+
+function createSpecialGiftBodySprite(): HTMLCanvasElement {
+  const { width: w, height: h } = SPECIAL_GIFT;
+  const logicalW = 100;
+  const logicalH = 84;
+  const canvas = document.createElement('canvas');
+  canvas.width = logicalW * 2;
+  canvas.height = logicalH * 2;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  const x = logicalW * 0.5;
+  const y = 46;
+  const left = x - w * 0.5;
+  const top = y - h * 0.5;
+
+  ctx.save();
+  ctx.scale(2, 2);
+
+  // Snow shadow
+  ctx.fillStyle = 'rgba(18, 30, 56, 0.36)';
+  ctx.beginPath();
+  ctx.ellipse(x, y + h * 0.5 + 2, w * 0.58, 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Deep royal crimson heirloom box with rich shading
+  const boxGrad = ctx.createLinearGradient(left, top, left + w, top + h);
+  boxGrad.addColorStop(0, '#b52336');
+  boxGrad.addColorStop(0.55, '#8c1727');
+  boxGrad.addColorStop(1, '#5e0e19');
+  ctx.fillStyle = boxGrad;
+  ctx.beginPath();
+  ctx.roundRect(left, top + 8, w, h - 8, 4);
+  ctx.fill();
+
+  // Delicate gold-leaf border frame on front
+  ctx.strokeStyle = 'rgba(244, 208, 118, 0.48)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(left + 3.5, top + 11.5, w - 7, h - 15);
+
+  // Overhanging lid
+  const lidGrad = ctx.createLinearGradient(left - 2, top, left + w + 2, top + 10);
+  lidGrad.addColorStop(0, '#cc2c41');
+  lidGrad.addColorStop(0.5, '#a11d2f');
+  lidGrad.addColorStop(1, '#711220');
+  ctx.fillStyle = lidGrad;
+  ctx.beginPath();
+  ctx.roundRect(left - 2, top, w + 4, 10, 3);
+  ctx.fill();
+
+  // Gleaming golden satin ribbon
+  const goldGrad = ctx.createLinearGradient(x - 6, top, x + 6, top + h);
+  goldGrad.addColorStop(0, '#fff2bc');
+  goldGrad.addColorStop(0.35, '#ecc15b');
+  goldGrad.addColorStop(0.75, '#c48d28');
+  goldGrad.addColorStop(1, '#f4d37c');
+  ctx.fillStyle = goldGrad;
+  ctx.fillRect(x - 5.2, top, 10.4, h);
+  ctx.fillRect(left, y + 1, w, 7.2);
+
+  // Ornate golden bow on top
+  for (const dir of [-1, 1]) {
+    ctx.fillStyle = goldGrad;
+    ctx.strokeStyle = '#996a19';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(x, top + 1);
+    ctx.bezierCurveTo(x + dir * 7, top - 14, x + dir * 19, top - 9, x + dir * 13, top + 1.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(x, top + 1);
+    ctx.bezierCurveTo(x + dir * 4, top - 9, x + dir * 11, top - 5, x + dir * 7.5, top + 1);
+    ctx.closePath();
+    ctx.fillStyle = '#fff3c4';
+    ctx.fill();
+  }
+
+  // Center golden bow knot
+  ctx.fillStyle = '#f8dc8c';
+  ctx.strokeStyle = '#9e6f1e';
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.arc(x, top + 0.5, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.restore();
+  return canvas;
+}
 
 function getEffectSprites(): EffectSpriteCache {
   if (cachedEffectSprites) return cachedEffectSprites;
@@ -779,7 +1175,16 @@ function getEffectSprites(): EffectSpriteCache {
     vCtx.fillRect(0, 0, 128, 128);
   }
 
-  cachedEffectSprites = { warmGlow, goldBead, candleBody, starburst, vignette };
+  cachedEffectSprites = {
+    warmGlow,
+    goldBead,
+    candleBody,
+    starburst,
+    starUnlit: createMetallicStarSprite(false),
+    starLit: createMetallicStarSprite(true),
+    specialGiftBody: createSpecialGiftBodySprite(),
+    vignette,
+  };
   return cachedEffectSprites;
 }
 
@@ -1091,7 +1496,7 @@ function drawTreetopStar(
   t: number
 ): void {
   const { x, y } = STAR_POS;
-  ctx.save();
+  const sprites = getEffectSprites();
 
   const starElapsed = Math.max(0, now - changedAt);
   const litBlend = lit
@@ -1102,7 +1507,6 @@ function drawTreetopStar(
 
   // Radiant golden starburst rays when lit (single rotated sprite blit)
   if (litBlend > 0.01) {
-    const starburst = getEffectSprites().starburst;
     const breathe = 0.94 + 0.06 * Math.sin(t * 2.6);
     const r = 92 * breathe * (0.45 + 0.55 * litBlend);
     ctx.save();
@@ -1110,84 +1514,20 @@ function drawTreetopStar(
     ctx.globalAlpha = litBlend;
     ctx.translate(x, y);
     ctx.rotate(t * 0.09);
-    ctx.drawImage(starburst, -r, -r, r * 2, r * 2);
+    ctx.drawImage(sprites.starburst, -r, -r, r * 2, r * 2);
     ctx.restore();
   }
 
-  // Sculptural 3D beveled metallic 5-point Christmas star (mirroring reference topper)
-  const outerR = 25;
-  const innerR = 9.2;
-  ctx.translate(x, y);
-
-  // Gleaming metallic tubular socket stem resting on the spruce tip
-  const stemGrad = ctx.createLinearGradient(-3.5, 8, 3.5, 22);
-  stemGrad.addColorStop(0, '#6e4c14');
-  stemGrad.addColorStop(0.45, '#f6df98');
-  stemGrad.addColorStop(0.8, '#9b6e22');
-  stemGrad.addColorStop(1, '#583b0e');
-  ctx.fillStyle = stemGrad;
-  ctx.beginPath();
-  ctx.roundRect(-2.6, 8, 5.2, 15.5, 1.5);
-  ctx.fill();
-
-  for (let i = 0; i < 5; i++) {
-    const aOuter = -Math.PI / 2 + (i * Math.PI * 2) / 5;
-    const aPrev = aOuter - Math.PI / 5;
-    const aNext = aOuter + Math.PI / 5;
-
-    const ox = Math.cos(aOuter) * outerR;
-    const oy = Math.sin(aOuter) * outerR;
-    const px = Math.cos(aPrev) * innerR;
-    const py = Math.sin(aPrev) * innerR;
-    const nx = Math.cos(aNext) * innerR;
-    const ny = Math.sin(aNext) * innerR;
-
-    // Bright champagne-gold sunlit facet
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(px, py);
-    ctx.lineTo(ox, oy);
-    ctx.closePath();
-    const brightGrad = ctx.createLinearGradient(0, 0, ox, oy);
-    brightGrad.addColorStop(0, litBlend > 0.2 ? '#fff9d6' : '#f2dd9e');
-    brightGrad.addColorStop(0.6, litBlend > 0.2 ? '#ffe588' : '#d6b05c');
-    brightGrad.addColorStop(1, litBlend > 0.2 ? '#fff4be' : '#b78936');
-    ctx.fillStyle = brightGrad;
-    ctx.fill();
-
-    // Deep burnished-bronze shaded 3D facet
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(ox, oy);
-    ctx.lineTo(nx, ny);
-    ctx.closePath();
-    const darkGrad = ctx.createLinearGradient(0, 0, ox, oy);
-    darkGrad.addColorStop(0, litBlend > 0.2 ? '#d79626' : '#8d621d');
-    darkGrad.addColorStop(0.7, litBlend > 0.2 ? '#9c6412' : '#5e3d0c');
-    darkGrad.addColorStop(1, litBlend > 0.2 ? '#c48622' : '#7b5216');
-    ctx.fillStyle = darkGrad;
-    ctx.fill();
-
-    // Crisp metallic ridge highlight along the bevel spine
-    ctx.strokeStyle = litBlend > 0.2 ? 'rgba(255, 252, 224, 0.8)' : 'rgba(246, 225, 162, 0.45)';
-    ctx.lineWidth = 0.75;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(ox, oy);
-    ctx.stroke();
+  // Pre-rendered 3D sculpted metallic 5-point Christmas star (zero per-frame gradients)
+  if (litBlend < 0.99) {
+    ctx.drawImage(sprites.starUnlit, x - 32, y - 32, 64, 64);
   }
-
-  // Center luminous gem highlight
-  const centerGlow = ctx.createRadialGradient(0, 0, 0.8, 0, 0, 9);
-  centerGlow.addColorStop(0, litBlend > 0.2 ? '#ffffff' : '#fff0be');
-  centerGlow.addColorStop(0.55, litBlend > 0.2 ? 'rgba(255, 236, 152, 0.55)' : 'rgba(235, 198, 108, 0.22)');
-  centerGlow.addColorStop(1, 'rgba(255, 226, 128, 0)');
-  ctx.fillStyle = centerGlow;
-  ctx.beginPath();
-  ctx.arc(0, 0, 9, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.restore();
+  if (litBlend > 0.01) {
+    ctx.save();
+    ctx.globalAlpha = litBlend;
+    ctx.drawImage(sprites.starLit, x - 32, y - 32, 64, 64);
+    ctx.restore();
+  }
 }
 
 /**
@@ -2034,99 +2374,23 @@ function drawSpecialGreetingGift(
   t: number,
   greetingOpened: boolean
 ): void {
-  const { x, y, width: w, height: h } = SPECIAL_GIFT;
+  const { x, y, height: h } = SPECIAL_GIFT;
+  const sprites = getEffectSprites();
   const shimmer = 0.55 + 0.45 * Math.sin(t * 2.3);
-  const left = x - w * 0.5;
   const top = y - h * 0.5;
 
-  ctx.save();
-
-  // Gentle inviting golden aura around the special heirloom package
+  // Gentle inviting golden aura via cached glow sprite (zero per-frame gradient)
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
-  const auraStrength = (greetingOpened ? 0.24 : 0.42) + shimmer * 0.2 + warmth * 0.12;
-  const aura = ctx.createRadialGradient(x, y - 2, 8, x, y, 52 + shimmer * 6);
-  aura.addColorStop(0, `rgba(255, 224, 134, ${auraStrength.toFixed(3)})`);
-  aura.addColorStop(0.55, `rgba(255, 196, 94, ${(auraStrength * 0.36).toFixed(3)})`);
-  aura.addColorStop(1, 'rgba(255, 180, 70, 0)');
-  ctx.fillStyle = aura;
-  ctx.beginPath();
-  ctx.arc(x, y - 2, 58, 0, Math.PI * 2);
-  ctx.fill();
+  const auraR = 54 + shimmer * 6;
+  ctx.globalAlpha = Math.min(1, (greetingOpened ? 0.34 : 0.54) + shimmer * 0.22 + warmth * 0.14);
+  ctx.drawImage(sprites.warmGlow, x - auraR, y - 2 - auraR, auraR * 2, auraR * 2);
   ctx.restore();
 
-  // Snow shadow
-  ctx.fillStyle = 'rgba(18, 30, 56, 0.36)';
-  ctx.beginPath();
-  ctx.ellipse(x, y + h * 0.5 + 2, w * 0.58, 7, 0, 0, Math.PI * 2);
-  ctx.fill();
+  // Pre-rendered heirloom crimson box, golden satin ribbon & double-loop bow (anchor at (50, 46))
+  ctx.drawImage(sprites.specialGiftBody, x - 50, y - 46, 100, 84);
 
-  // Deep royal crimson heirloom box with rich shading
-  const boxGrad = ctx.createLinearGradient(left, top, left + w, top + h);
-  boxGrad.addColorStop(0, '#b52336');
-  boxGrad.addColorStop(0.55, '#8c1727');
-  boxGrad.addColorStop(1, '#5e0e19');
-  ctx.fillStyle = boxGrad;
-  ctx.beginPath();
-  ctx.roundRect(left, top + 8, w, h - 8, 4);
-  ctx.fill();
-
-  // Delicate gold-leaf border frame on front
-  ctx.strokeStyle = 'rgba(244, 208, 118, 0.48)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(left + 3.5, top + 11.5, w - 7, h - 15);
-
-  // Overhanging lid
-  const lidGrad = ctx.createLinearGradient(left - 2, top, left + w + 2, top + 10);
-  lidGrad.addColorStop(0, '#cc2c41');
-  lidGrad.addColorStop(0.5, '#a11d2f');
-  lidGrad.addColorStop(1, '#711220');
-  ctx.fillStyle = lidGrad;
-  ctx.beginPath();
-  ctx.roundRect(left - 2, top, w + 4, 10, 3);
-  ctx.fill();
-
-  // Gleaming golden satin ribbon
-  const goldGrad = ctx.createLinearGradient(x - 6, top, x + 6, top + h);
-  goldGrad.addColorStop(0, '#fff2bc');
-  goldGrad.addColorStop(0.35, '#ecc15b');
-  goldGrad.addColorStop(0.75, '#c48d28');
-  goldGrad.addColorStop(1, '#f4d37c');
-  ctx.fillStyle = goldGrad;
-  ctx.fillRect(x - 5.2, top, 10.4, h);
-  ctx.fillRect(left, y + 1, w, 7.2);
-
-  // Ornate golden bow on top
-  for (const dir of [-1, 1]) {
-    ctx.fillStyle = goldGrad;
-    ctx.strokeStyle = '#996a19';
-    ctx.lineWidth = 0.85;
-    ctx.beginPath();
-    ctx.moveTo(x, top + 1);
-    ctx.bezierCurveTo(x + dir * 7, top - 14, x + dir * 19, top - 9, x + dir * 13, top + 1.5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Secondary inner loop
-    ctx.beginPath();
-    ctx.moveTo(x, top + 1);
-    ctx.bezierCurveTo(x + dir * 4, top - 9, x + dir * 11, top - 5, x + dir * 7.5, top + 1);
-    ctx.closePath();
-    ctx.fillStyle = '#fff3c4';
-    ctx.fill();
-  }
-
-  // Center golden bow knot
-  ctx.fillStyle = '#f8dc8c';
-  ctx.strokeStyle = '#9e6f1e';
-  ctx.lineWidth = 0.8;
-  ctx.beginPath();
-  ctx.arc(x, top + 0.5, 4, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Little cream parchment letter tag tucked onto the ribbon
+  // Little cream parchment letter tag tucked onto the ribbon (gentle live sway)
   ctx.save();
   ctx.translate(x + 15, top + 17);
   ctx.rotate(0.24 + Math.sin(t * 1.8) * 0.03);
@@ -2137,7 +2401,6 @@ function drawSpecialGreetingGift(
   ctx.roundRect(-8, -5.5, 16, 11, 1.8);
   ctx.fill();
   ctx.stroke();
-  // Mini envelope flap lines on tag
   ctx.strokeStyle = '#b98732';
   ctx.lineWidth = 0.85;
   ctx.beginPath();
@@ -2152,8 +2415,6 @@ function drawSpecialGreetingGift(
   const glintB = 0.35 + 0.65 * Math.max(0, Math.sin(t * 2.8 + 2.1));
   drawFourPointGlint(ctx, x - 18, top - 6, 4.8 * glintA, `rgba(255, 246, 204, ${glintA.toFixed(3)})`);
   drawFourPointGlint(ctx, x + 22, top + 4, 4.2 * glintB, `rgba(255, 242, 192, ${glintB.toFixed(3)})`);
-
-  ctx.restore();
 }
 
 function drawEffectParticles(

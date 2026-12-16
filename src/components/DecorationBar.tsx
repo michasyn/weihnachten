@@ -73,7 +73,7 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
       {/* Compact floating bauble color & stripe selector when Kugeln is active */}
       {activeTool === 'bauble' && (
         <div
-          className="pointer-events-auto mb-2 flex items-center gap-1 rounded-2xl bg-[#0a172e]/84 border border-[#e8cf8a]/25 px-2 py-1.5 shadow-lg backdrop-blur-md"
+          className="pointer-events-auto mb-2 flex items-center gap-1 rounded-2xl bg-[#0a172e]/93 border border-[#e8cf8a]/28 px-2 py-1.5 shadow-lg"
           role="radiogroup"
           aria-label="Kugelstil wählen"
         >
@@ -105,7 +105,7 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
       {/* Compact floating visual icon selector (Zapfen, Beeren, Äpfel, Eicheln) when Natur is active */}
       {activeTool === 'nature' && (
         <div
-          className="pointer-events-auto mb-2 flex items-center gap-1 rounded-2xl bg-[#0a172e]/84 border border-[#e8cf8a]/25 px-2 py-1.5 shadow-lg backdrop-blur-md"
+          className="pointer-events-auto mb-2 flex items-center gap-1 rounded-2xl bg-[#0a172e]/93 border border-[#e8cf8a]/28 px-2 py-1.5 shadow-lg"
           role="radiogroup"
           aria-label="Naturschmuck wählen"
         >
@@ -134,7 +134,7 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
       {/* Slim, icon-focused 6-category decoration toolbar */}
       <nav
         aria-label="Baumschmuck auswählen"
-        className="pointer-events-auto flex w-full max-w-[460px] items-center justify-around gap-1 rounded-2xl bg-[#0a172e]/84 border border-[#e7ca80]/22 px-1.5 py-1.5 shadow-[0_12px_36px_rgba(3,8,20,0.58)] backdrop-blur-md"
+        className="pointer-events-auto flex w-full max-w-[460px] items-center justify-around gap-1 rounded-2xl bg-[#0a172e]/93 border border-[#e7ca80]/26 px-1.5 py-1.5 shadow-[0_12px_36px_rgba(3,8,20,0.58)]"
       >
         {/* Kugeln */}
         <ToolButton

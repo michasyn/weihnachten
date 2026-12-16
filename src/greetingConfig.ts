@@ -7,11 +7,50 @@
 
 export const GREETING_TITLE = 'Frohe Weihnachten';
 
-export const GREETING_TEXT = `Wenn draußen leise der Schnee fällt und im warmen Kerzenschein die Zeit für einen Moment stillsteht, möchten wir dir von Herzen danken.
+export const DEFAULT_SENDER_NAME = 'Michael';
+export const MAX_SENDER_NAME_LENGTH = 40;
 
-Wir wünschen dir besinnliche, lichterfüllte Weihnachtstage voller Ruhe, Geborgenheit und kleiner Wunder – sowie einen glücklichen, gesunden Start in ein wunderbares neues Jahr.`;
+export const GREETING_TEXT = `Wenn draußen leise der Schnee fällt und im warmen Kerzenschein die Zeit für einen Moment stillsteht, möchte ich dir von Herzen danken.
 
-export const GREETING_SENDER = 'Herzliche Grüße, Deine Familie';
+Ich wünsche dir besinnliche, lichterfüllte Weihnachtstage voller Ruhe, Geborgenheit und kleiner Wunder – sowie einen glücklichen, gesunden Start in ein wunderbares neues Jahr.`;
+
+export const GREETING_SENDER = `Herzliche Grüße, ${DEFAULT_SENDER_NAME}`;
+
+export function sanitizeSenderName(raw: string | null | undefined): string {
+  if (!raw) return '';
+  return raw
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_SENDER_NAME_LENGTH);
+}
+
+export function getSenderNameFromUrl(): string {
+  if (typeof window === 'undefined') return DEFAULT_SENDER_NAME;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const fromParam = sanitizeSenderName(params.get('von') ?? params.get('name'));
+    return fromParam || DEFAULT_SENDER_NAME;
+  } catch {
+    return DEFAULT_SENDER_NAME;
+  }
+}
+
+export function buildPersonalGreetingUrl(senderName: string): string {
+  const cleaned = sanitizeSenderName(senderName);
+  if (typeof window === 'undefined') {
+    return cleaned ? `?von=${encodeURIComponent(cleaned)}` : '';
+  }
+  const url = new URL(window.location.href);
+  url.searchParams.delete('name');
+  url.hash = '';
+  if (cleaned) {
+    url.searchParams.set('von', cleaned);
+  } else {
+    url.searchParams.delete('von');
+  }
+  return url.toString();
+}
 
 export interface BackgroundMusicTrack {
   id: number;

@@ -1,13 +1,18 @@
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
-import { GREETING_SENDER, GREETING_TEXT, GREETING_TITLE } from '../greetingConfig';
+import { GREETING_TEXT, GREETING_TITLE } from '../greetingConfig';
 
 interface GreetingLetterModalProps {
   open: boolean;
+  senderName: string;
   onClose: () => void;
 }
 
-export const GreetingLetterModal: React.FC<GreetingLetterModalProps> = ({ open, onClose }) => {
+export const GreetingLetterModal: React.FC<GreetingLetterModalProps> = ({
+  open,
+  senderName,
+  onClose,
+}) => {
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -23,7 +28,7 @@ export const GreetingLetterModal: React.FC<GreetingLetterModalProps> = ({ open, 
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#050c1b]/70 backdrop-blur-[4px]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#050c1b]/80"
       role="dialog"
       aria-modal="true"
       aria-labelledby="letter-title"
@@ -79,7 +84,7 @@ export const GreetingLetterModal: React.FC<GreetingLetterModalProps> = ({ open, 
 
         <div className="mt-7 pt-4 border-t border-[#c99f4c]/30 text-right">
           <p className="font-storybook italic text-[20px] font-medium text-[#7d1d29]">
-            {GREETING_SENDER}
+            Herzliche Grüße, {senderName}
           </p>
         </div>
 

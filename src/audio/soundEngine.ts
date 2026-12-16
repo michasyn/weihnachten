@@ -17,8 +17,16 @@ type MusicStateListener = (state: MusicPlaybackState) => void;
 class ChristmasSoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
   private dryBus: GainNode | null = null;
   private reverbSend: GainNode | null = null;
+  private preDelay: DelayNode | null = null;
+  private reverbDamp: BiquadFilterNode | null = null;
+  private sfxGraphConnected = false;
+  private reverbConnected = false;
+  private sfxActiveUntil = 0;
+  private reverbActiveUntil = 0;
+  private sfxIdleTimer: number | null = null;
   private musicGain: GainNode | null = null;
   private musicSource: MediaElementAudioSourceNode | null = null;
   private musicEl: HTMLAudioElement | null = null;
@@ -53,45 +61,118 @@ class ChristmasSoundEngine {
       compressor.ratio.setValueAtTime(3.2, ctx.currentTime);
       compressor.attack.setValueAtTime(0.008, ctx.currentTime);
       compressor.release.setValueAtTime(0.24, ctx.currentTime);
+      this.compressor = compressor;
 
       this.masterGain = ctx.createGain();
       this.masterGain.gain.value = 0.88;
-      compressor.connect(this.masterGain);
       this.masterGain.connect(ctx.destination);
 
-      // Dry bus for crisp intimate bell presence
+      // Dry bus for crisp intimate bell presence (connected into compressor; compressor connects to master on demand)
       this.dryBus = ctx.createGain();
       this.dryBus.gain.value = 0.64;
       this.dryBus.connect(compressor);
 
-      // Lush stereo Christmas cathedral / winter-hall convolution reverb bus
+      // Stereo cathedral convolution reverb chain — wired internally, connected to live graph ONLY during SFX tails
       this.reverbSend = ctx.createGain();
       this.reverbSend.gain.value = 0.62;
 
       const preDelay = ctx.createDelay(0.1);
       preDelay.delayTime.setValueAtTime(0.022, ctx.currentTime);
+      this.preDelay = preDelay;
 
       const reverbHighpass = ctx.createBiquadFilter();
       reverbHighpass.type = 'highpass';
       reverbHighpass.frequency.setValueAtTime(190, ctx.currentTime);
 
       const convolver = ctx.createConvolver();
-      convolver.buffer = this.createHallImpulseResponse(ctx, 1.85, 2.5);
+      convolver.buffer = this.createHallImpulseResponse(ctx, 1.45, 2.5);
 
       const reverbDamp = ctx.createBiquadFilter();
       reverbDamp.type = 'lowpass';
       reverbDamp.frequency.setValueAtTime(4300, ctx.currentTime);
+      this.reverbDamp = reverbDamp;
 
-      this.reverbSend.connect(preDelay);
       preDelay.connect(reverbHighpass);
       reverbHighpass.connect(convolver);
       convolver.connect(reverbDamp);
-      reverbDamp.connect(compressor);
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  /** Connects the SFX compressor & convolution reverb ONLY while chimes/effects are actively ringing */
+  private wakeSfxGraph(durationSec: number, withReverb: boolean): void {
+    if (!this.compressor || !this.masterGain) return;
+
+    if (!this.sfxGraphConnected) {
+      this.compressor.connect(this.masterGain);
+      this.sfxGraphConnected = true;
+    }
+
+    if (withReverb && !this.reverbConnected && this.reverbSend && this.preDelay && this.reverbDamp) {
+      this.reverbSend.connect(this.preDelay);
+      this.reverbDamp.connect(this.compressor);
+      this.reverbConnected = true;
+    }
+
+    const nowMs = performance.now();
+    const dryEnd = nowMs + (durationSec + 0.35) * 1000;
+    const wetEnd = withReverb ? nowMs + (durationSec + 1.85) * 1000 : this.reverbActiveUntil;
+    this.reverbActiveUntil = Math.max(this.reverbActiveUntil, wetEnd);
+    this.sfxActiveUntil = Math.max(this.sfxActiveUntil, dryEnd, this.reverbActiveUntil);
+
+    this.scheduleSfxIdleSleep();
+  }
+
+  private scheduleSfxIdleSleep(): void {
+    if (typeof window === 'undefined') return;
+    if (this.sfxIdleTimer !== null) {
+      window.clearTimeout(this.sfxIdleTimer);
+      this.sfxIdleTimer = null;
+    }
+
+    const nowMs = performance.now();
+    let nextWakeMs = Infinity;
+    if (this.reverbConnected) {
+      nextWakeMs = Math.min(nextWakeMs, this.reverbActiveUntil);
+    }
+    if (this.sfxGraphConnected) {
+      nextWakeMs = Math.min(nextWakeMs, this.sfxActiveUntil);
+    }
+    if (!Number.isFinite(nextWakeMs)) return;
+
+    const delayMs = Math.max(60, Math.ceil(nextWakeMs - nowMs) + 40);
+    this.sfxIdleTimer = window.setTimeout(() => {
+      this.sfxIdleTimer = null;
+      const checkMs = performance.now();
+
+      if (this.reverbConnected && checkMs >= this.reverbActiveUntil - 20) {
+        try {
+          this.reverbSend?.disconnect();
+          this.reverbDamp?.disconnect();
+        } catch {
+          // Already disconnected
+        }
+        this.reverbConnected = false;
+      }
+
+      if (this.sfxGraphConnected && checkMs >= this.sfxActiveUntil - 20) {
+        try {
+          this.compressor?.disconnect();
+        } catch {
+          // Already disconnected
+        }
+        this.sfxGraphConnected = false;
+      }
+
+      if (this.reverbConnected || this.sfxGraphConnected) {
+        this.scheduleSfxIdleSleep();
+      } else if (!this.isMusicPlaying && this.ctx && this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      }
+    }, delayMs);
   }
 
   /**
@@ -270,6 +351,9 @@ class ChristmasSoundEngine {
       if (this.musicEl) {
         this.musicEl.pause();
       }
+      if (!this.sfxGraphConnected && !this.reverbConnected && this.ctx && this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      }
     });
   }
 
@@ -355,14 +439,18 @@ class ChristmasSoundEngine {
     this.musicFadeRaf = requestAnimationFrame(step);
   }
 
-  /** Connects a sound voice into dry + stereo reverb buses with subtle stereo placement */
+  /** Connects a sound voice into dry + on-demand stereo reverb buses with subtle stereo placement */
   private routeToStage(
     ctx: AudioContext,
     sourceNode: AudioNode,
     pan = 0,
-    reverbAmount = 1
+    reverbAmount = 1,
+    voiceDurationSec = 3.2
   ): void {
     if (!this.dryBus || !this.reverbSend) return;
+
+    const usesReverb = reverbAmount > 0.01;
+    this.wakeSfxGraph(voiceDurationSec, usesReverb);
 
     let outNode: AudioNode = sourceNode;
     if (typeof ctx.createStereoPanner === 'function' && Math.abs(pan) > 0.01) {
@@ -373,7 +461,7 @@ class ChristmasSoundEngine {
     }
 
     outNode.connect(this.dryBus);
-    if (reverbAmount > 0.01) {
+    if (usesReverb) {
       if (Math.abs(reverbAmount - 1) < 0.02) {
         outNode.connect(this.reverbSend);
       } else {
@@ -429,7 +517,7 @@ class ChristmasSoundEngine {
     voiceFilter.frequency.exponentialRampToValueAtTime(endCutoff, now + duration * 0.72);
     voiceFilter.Q.setValueAtTime(0.65, now);
 
-    this.routeToStage(ctx, voiceFilter, pan, reverb);
+    this.routeToStage(ctx, voiceFilter, pan, reverb, startOffset + duration + 0.1);
 
     // Acoustic modal partials: [ratio, relativeGain, decayFraction, detuneCents]
     const partials: Array<[number, number, number, number]> =
@@ -541,7 +629,7 @@ class ChristmasSoundEngine {
       gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
 
       osc.connect(gain);
-      this.routeToStage(ctx, gain, (Math.random() - 0.5) * 0.7, 1.35);
+      this.routeToStage(ctx, gain, (Math.random() - 0.5) * 0.7, 1.35, startOffset + i * 0.05 + dur + 0.1);
       osc.start(t0);
       osc.stop(t0 + dur + 0.03);
     }
@@ -598,7 +686,7 @@ class ChristmasSoundEngine {
     src.connect(bandpass);
     bandpass.connect(highpass);
     highpass.connect(gain);
-    this.routeToStage(ctx, gain, 0, 0.35);
+    this.routeToStage(ctx, gain, 0, 0.35, 0.45);
 
     src.start(now);
     src.stop(now + 0.42);
@@ -696,7 +784,7 @@ class ChristmasSoundEngine {
     voiceEnv.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
     // Send generously into the stereo cathedral reverb for ethereal spaciousness
-    this.routeToStage(ctx, voiceEnv, pan, 1.7);
+    this.routeToStage(ctx, voiceEnv, pan, 1.7, startOffset + duration + 0.12);
 
     // Pre-softening lowpass keeps silky soprano warmth while letting high choir harmonics shine
     const preWarmth = ctx.createBiquadFilter();
@@ -806,7 +894,7 @@ class ChristmasSoundEngine {
 
     breathSrc.connect(breathFilter);
     breathFilter.connect(breathGain);
-    this.routeToStage(ctx, breathGain, 0, 1.5);
+    this.routeToStage(ctx, breathGain, 0, 1.5, 2.35);
     breathSrc.start(now);
     breathSrc.stop(now + 2.3);
   }
@@ -986,7 +1074,7 @@ class ChristmasSoundEngine {
     windSrc.connect(windBand);
     windBand.connect(windLowpass);
     windLowpass.connect(windGain);
-    this.routeToStage(ctx, windGain, intensifying ? -0.18 : 0.12, 1.35);
+    this.routeToStage(ctx, windGain, intensifying ? -0.18 : 0.12, 1.35, windDur + 0.12);
 
     windSrc.start(now);
     windSrc.stop(now + windDur + 0.08);
@@ -1142,7 +1230,7 @@ class ChristmasSoundEngine {
 
     windSrc.connect(filter);
     filter.connect(gain);
-    this.routeToStage(ctx, gain, 0, 1.5);
+    this.routeToStage(ctx, gain, 0, 1.5, 3.35);
     windSrc.start(now);
     windSrc.stop(now + 3.3);
   }
@@ -1167,7 +1255,7 @@ class ChristmasSoundEngine {
 
     src.connect(filter);
     filter.connect(gain);
-    this.routeToStage(ctx, gain, 0, 0.25);
+    this.routeToStage(ctx, gain, 0, 0.25, duration + 0.1);
 
     src.start(now);
     src.stop(now + duration + 0.05);

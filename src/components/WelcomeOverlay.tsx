@@ -2,18 +2,19 @@ import React from 'react';
 import { GREETING_TITLE } from '../greetingConfig';
 
 interface WelcomeOverlayProps {
+  senderName: string;
   onOpen: () => void;
 }
 
-export const WelcomeOverlay: React.FC<WelcomeOverlayProps> = ({ onOpen }) => {
+export const WelcomeOverlay: React.FC<WelcomeOverlayProps> = ({ senderName, onOpen }) => {
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-5 bg-[#060f22]/55 backdrop-blur-[5px]"
+      className="fixed inset-0 z-40 flex items-center justify-center p-5 bg-[#060f22]/72"
       role="dialog"
       aria-modal="true"
       aria-labelledby="welcome-heading"
     >
-      <div className="animate-gentle-fade-up relative w-full max-w-[360px] rounded-3xl bg-[#0d1c36]/82 border border-[#e7c980]/30 shadow-[0_24px_60px_rgba(3,8,20,0.65)] px-7 py-9 text-center text-[#f9f3e6] backdrop-blur-md">
+      <div className="animate-gentle-fade-up relative w-full max-w-[360px] rounded-3xl bg-[#0d1c36]/94 border border-[#e7c980]/34 shadow-[0_24px_60px_rgba(3,8,20,0.68)] px-7 py-9 text-center text-[#f9f3e6]">
         {/* Delicate gold inner hairline frame */}
         <div
           aria-hidden="true"
@@ -36,7 +37,7 @@ export const WelcomeOverlay: React.FC<WelcomeOverlayProps> = ({ onOpen }) => {
         </div>
 
         <p className="text-[12px] font-medium tracking-[0.16em] text-[#e8cb82]/85 mb-2">
-          Ein persönlicher Weihnachtsgruß
+          Ein Weihnachtsgruß von {senderName}
         </p>
 
         <h1
@@ -54,9 +55,9 @@ export const WelcomeOverlay: React.FC<WelcomeOverlayProps> = ({ onOpen }) => {
         <button
           type="button"
           onClick={onOpen}
-          className="w-full min-h-[48px] rounded-2xl bg-gradient-to-b from-[#eed082] to-[#cfa042] px-6 py-3 text-[15px] font-semibold text-[#1b1407] shadow-[0_8px_24px_rgba(222,175,72,0.3)] transition-transform duration-150 hover:brightness-105 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5da91] cursor-pointer whitespace-nowrap"
+          className="w-full min-h-[48px] rounded-2xl bg-gradient-to-b from-[#eed082] to-[#cfa042] px-4 py-3 text-[14.5px] sm:text-[15px] font-semibold text-[#1b1407] shadow-[0_8px_24px_rgba(222,175,72,0.3)] transition-transform duration-150 hover:brightness-105 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5da91] cursor-pointer whitespace-nowrap"
         >
-          Weihnachtsgruß öffnen
+          Weihnachtsbaum-Simulator starten
         </button>
       </div>
     </div>

@@ -190,7 +190,7 @@ export function triggerMeteorShower(magic: MagicSceneState, now: number): void {
 export function triggerSleighFlyby(magic: MagicSceneState, now: number): void {
   magic.sleigh = {
     startedAt: now,
-    durationMs: 9600,
+    durationMs: 14500,
     baseNy: 0.165,
   };
 }
@@ -461,7 +461,10 @@ export function drawSleighFlyby(
   scale: number,
   now: number,
   skyX: number,
-  skyY: number
+  skyY: number,
+  moonBaseX?: number,
+  moonBaseY?: number,
+  starBaseY?: number
 ): void {
   const sleigh = magic.sleigh;
   if (!sleigh) return;
@@ -469,17 +472,44 @@ export function drawSleighFlyby(
   const u = (now - sleigh.startedAt) / sleigh.durationMs;
   if (u < 0 || u > 1) return;
 
-  const s = Math.max(0.68, Math.min(1.15, scale * 0.88));
-  const x = (-0.16 + u * 1.32) * width + skyX;
-  const archY = Math.sin(u * Math.PI) * (height * 0.055);
-  const bobY = Math.sin(u * Math.PI * 10) * 3.5 * s;
-  const y = height * sleigh.baseNy - archY + bobY + skyY;
+  const s = Math.max(0.82, Math.min(1.24, scale * 1.02));
+  const xStart = -0.15 * width;
+  const xEnd = 1.15 * width;
+  const xSpan = xEnd - xStart;
+
+  const safeTopY = Math.max(104, height * 0.14);
+  const targetMoonX = moonBaseX !== undefined ? moonBaseX : width * 0.24;
+  const targetMoonY = Math.max(safeTopY, moonBaseY !== undefined ? moonBaseY : height * 0.21);
+  const targetTipY = Math.max(
+    safeTopY,
+    starBaseY !== undefined ? starBaseY + 6 * scale : targetMoonY - 6 * scale
+  );
+  const uMoon = Math.max(0.18, Math.min(0.45, (targetMoonX - xStart) / Math.max(1, xSpan)));
+
+  const samplePath = (uu: number) => {
+    const px = xStart + uu * xSpan;
+    // Gentle upward glide from left directly through the crescent moon, then smoothly across at treetop-star height
+    const tLeft = Math.max(0, Math.min(1, uu / uMoon));
+    const entryDrop = (1 - tLeft) * (1 - tLeft) * (22 * scale);
+    const tRight = Math.max(0, Math.min(1, (uu - uMoon) / Math.max(0.2, 1 - uMoon)));
+    const smoothRight = tRight * tRight * (3 - 2 * tRight);
+    const py = targetMoonY + (targetTipY - targetMoonY) * smoothRight + entryDrop;
+    return { x: px, y: py };
+  };
+
+  const pos = samplePath(u);
+  const prevPos = samplePath(Math.max(0, u - 0.015));
+  const nextPos = samplePath(Math.min(1, u + 0.015));
+  const bobY = Math.sin(u * Math.PI * 8) * 3.0 * s;
+
+  const x = pos.x + skyX;
+  const y = pos.y + bobY + skyY;
 
   // Soft fade in/out at screen borders
   const edgeFade = Math.min(1, Math.min(u / 0.1, (1 - u) / 0.1));
 
   ctx.save();
-  ctx.globalAlpha = edgeFade * 0.92;
+  ctx.globalAlpha = edgeFade * 0.94;
 
   // Delicate trailing golden stardust stream behind the sleigh runners
   for (let i = 1; i <= 14; i++) {
@@ -495,13 +525,14 @@ export function drawSleighFlyby(
   }
 
   ctx.translate(x, y);
-  // Slight joyful upward nose angle while ascending, gentle level-out past center
-  const pitch = (0.5 - u) * 0.16;
+  // Follow the natural slope of the flight curve
+  const rawPitch = Math.atan2(nextPos.y - prevPos.y, Math.max(1, nextPos.x - prevPos.x));
+  const pitch = Math.max(-0.18, Math.min(0.14, rawPitch));
   ctx.rotate(pitch);
   ctx.scale(s, s);
 
   const silFill = '#07132c';
-  const rimStroke = 'rgba(205, 232, 255, 0.55)';
+  const rimStroke = 'rgba(225, 244, 255, 0.72)';
 
   // --- Sleigh silhouette (at local x = -28..0) ---
   ctx.fillStyle = silFill;
@@ -549,7 +580,7 @@ export function drawSleighFlyby(
   // --- 3 Graceful Leaping Reindeer ---
   const reindeerX = [16, 35, 54];
   reindeerX.forEach((rx, idx) => {
-    const stride = Math.sin(now * 0.011 + idx * 1.15);
+    const stride = Math.sin(now * 0.0085 + idx * 1.15);
     const ry = -2 - idx * 1.1 + stride * 1.4;
 
     ctx.save();

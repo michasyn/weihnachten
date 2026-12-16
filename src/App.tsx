@@ -1,9 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, Check, Maximize, Minimize, Music, Music2, Music4, RotateCcw, Trash2 } from 'lucide-react';
+import {
+  Camera,
+  Check,
+  Maximize,
+  Minimize,
+  Music,
+  Music2,
+  Music4,
+  RotateCcw,
+  Share2,
+  Trash2,
+} from 'lucide-react';
 import { MusicPlaybackState, soundEngine } from './audio/soundEngine';
-import { BACKGROUND_MUSIC_TRACKS } from './greetingConfig';
+import { BACKGROUND_MUSIC_TRACKS, getSenderNameFromUrl } from './greetingConfig';
 import { DecorationBar } from './components/DecorationBar';
+import { FestiveBanner } from './components/FestiveBanner';
 import { GreetingLetterModal } from './components/GreetingLetterModal';
+import { ShareGreetingModal } from './components/ShareGreetingModal';
 import { WelcomeOverlay } from './components/WelcomeOverlay';
 import {
   clientToStage,
@@ -91,7 +104,9 @@ export default function App() {
   const [musicState, setMusicState] = useState<MusicPlaybackState>(() =>
     soundEngine.getMusicState()
   );
+  const [senderName] = useState<string>(() => getSenderNameFromUrl());
   const [letterOpen, setLetterOpen] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(() =>
@@ -99,6 +114,7 @@ export default function App() {
   );
   const [immersiveFallback, setImmersiveFallback] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [festiveBanner, setFestiveBanner] = useState<{ id: number; message: string } | null>(null);
 
   const [activeTool, setActiveTool] = useState<DecorationTool>(null);
   const [baublePalette, setBaublePalette] = useState<BaublePaletteId>('mix');
@@ -133,12 +149,29 @@ export default function App() {
     }, 2400);
   }, []);
 
+  const bannerTimerRef = useRef<number | null>(null);
+  const bannerIdRef = useRef(0);
+  const showFestiveBanner = useCallback((message: string) => {
+    bannerIdRef.current += 1;
+    setFestiveBanner({ id: bannerIdRef.current, message });
+    if (bannerTimerRef.current !== null) {
+      window.clearTimeout(bannerTimerRef.current);
+    }
+    bannerTimerRef.current = window.setTimeout(() => {
+      setFestiveBanner(null);
+      bannerTimerRef.current = null;
+    }, 4000);
+  }, []);
+
   useEffect(() => {
     const unsubscribeMusic = soundEngine.subscribeMusicState(setMusicState);
     return () => {
       unsubscribeMusic();
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
+      }
+      if (bannerTimerRef.current !== null) {
+        window.clearTimeout(bannerTimerRef.current);
       }
     };
   }, []);
@@ -159,7 +192,7 @@ export default function App() {
       finaleTimer = window.setTimeout(() => {
         soundEngine.playAllLightsFinale();
       }, 180);
-      showToast('Heiligabend-Glanz – alle Lichter erstrahlen!');
+      showFestiveBanner('Heiligabend-Glanz – alle Lichter erstrahlen!');
     } else if (litCount < scene.candles.length - 1) {
       allLightsSecretRef.current = false;
     }
@@ -169,7 +202,7 @@ export default function App() {
     if (angelCount >= 3 && !angelChoirSecretRef.current) {
       angelChoirSecretRef.current = true;
       triggerAngelVeil(ambientRef.current.magic, now);
-      showToast('Ein himmlischer Engelschor erklingt!');
+      showFestiveBanner('Ein himmlischer Engelschor erklingt!');
     } else if (angelCount < 3) {
       angelChoirSecretRef.current = false;
     }
@@ -196,7 +229,7 @@ export default function App() {
       sleighSecretRef.current = true;
       triggerSleighFlyby(ambientRef.current.magic, now);
       soundEngine.playSleighFlyby();
-      showToast('Schau zum Mond – der Weihnachtsschlitten fliegt vorbei!');
+      showFestiveBanner('Schau zum Mond – der Weihnachtsschlitten fliegt vorbei!');
     }
 
     return () => {
@@ -204,7 +237,7 @@ export default function App() {
         window.clearTimeout(finaleTimer);
       }
     };
-  }, [scene, started, showToast]);
+  }, [scene, started, showFestiveBanner]);
 
   // Main Canvas animation & resize loop (DPR-capped, frame-paced, and paused in background tabs)
   useEffect(() => {
@@ -469,13 +502,18 @@ export default function App() {
     if (ambientRef.current) {
       ambientRef.current.magic.auroraSurgeUntil = 0;
     }
+    if (bannerTimerRef.current !== null) {
+      window.clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = null;
+    }
+    setFestiveBanner(null);
     setResetConfirmOpen(false);
     showToast('Weihnachtsbaum zurückgesetzt');
   }, [showToast]);
 
   const handleCanvasPointerDown = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
-      if (!started || letterOpen || resetConfirmOpen) return;
+      if (!started || letterOpen || resetConfirmOpen || shareModalOpen) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
 
@@ -505,7 +543,7 @@ export default function App() {
           soundEngine.playShootingStarWish();
           const wish = SHOOTING_STAR_WISHES[wishIndexRef.current % SHOOTING_STAR_WISHES.length];
           wishIndexRef.current += 1;
-          showToast(wish);
+          showFestiveBanner(wish);
           return;
         }
       }
@@ -756,7 +794,17 @@ export default function App() {
         }
       }
     },
-    [started, letterOpen, resetConfirmOpen, activeTool, baublePalette, natureVariant, showToast]
+    [
+      started,
+      letterOpen,
+      resetConfirmOpen,
+      shareModalOpen,
+      activeTool,
+      baublePalette,
+      natureVariant,
+      showToast,
+      showFestiveBanner,
+    ]
   );
 
   const handleShareOrSave = useCallback(async () => {
@@ -828,33 +876,104 @@ export default function App() {
         className="block h-full w-full touch-none cursor-pointer"
       />
 
-      {/* Top-left floating action controls (Undo, Reset & Fullscreen) */}
-      {started && (
-        <div className="pointer-events-none fixed top-0 left-0 z-30 flex items-center gap-2 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pl-[max(0.75rem,env(safe-area-inset-left))]">
-          {!immersiveFallback && (
-            <>
-              <button
-                type="button"
-                onClick={handleUndo}
-                disabled={undoStack.length === 0}
-                aria-label="Rückgängig"
-                title="Rückgängig"
-                className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#0a172e]/78 border border-[#e7ca80]/28 text-[#f7ecd5] shadow-md backdrop-blur-md transition-all duration-150 hover:bg-[#13264a]/88 active:scale-95 disabled:opacity-35 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
-              >
-                <RotateCcw className="h-[19px] w-[19px]" />
-              </button>
+      {/* Top-left floating action controls (Weiterleiten, Screenshot, Undo & Reset) */}
+      {started && !immersiveFallback && (
+        <div className="pointer-events-none fixed top-0 left-0 z-30 flex items-center gap-1.5 min-[410px]:gap-2 p-2.5 min-[410px]:p-3 pt-[max(0.625rem,env(safe-area-inset-top))] min-[410px]:pt-[max(0.75rem,env(safe-area-inset-top))] pl-[max(0.625rem,env(safe-area-inset-left))] min-[410px]:pl-[max(0.75rem,env(safe-area-inset-left))]">
+          <button
+            type="button"
+            onClick={() => setShareModalOpen(true)}
+            aria-label="Weihnachtsgruß weiterleiten"
+            title="Weihnachtsgruß weiterleiten"
+            className="pointer-events-auto flex h-[38px] w-[38px] min-[410px]:h-11 min-[410px]:w-11 items-center justify-center rounded-full bg-[#0a172e]/90 border border-[#e7ca80]/30 text-[#f7ecd5] shadow-md transition-transform duration-150 hover:bg-[#13264a]/95 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
+          >
+            <Share2 className="h-[18px] w-[18px] min-[410px]:h-[19px] min-[410px]:w-[19px]" />
+          </button>
 
-              <button
-                type="button"
-                onClick={() => setResetConfirmOpen(true)}
-                disabled={!hasResettableState}
-                aria-label="Alles zurücksetzen"
-                title="Alles zurücksetzen"
-                className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#0a172e]/78 border border-[#e7ca80]/28 text-[#f7ecd5] shadow-md backdrop-blur-md transition-all duration-150 hover:bg-[#13264a]/88 active:scale-95 disabled:opacity-35 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
-              >
-                <Trash2 className="h-[19px] w-[19px]" />
-              </button>
-            </>
+          <button
+            type="button"
+            onClick={handleShareOrSave}
+            disabled={isExporting}
+            aria-label="Bild speichern oder teilen"
+            title="Bild speichern oder teilen"
+            className="pointer-events-auto flex h-[38px] w-[38px] min-[410px]:h-11 min-[410px]:w-11 items-center justify-center rounded-full bg-[#0a172e]/90 border border-[#e7ca80]/30 text-[#f7ecd5] shadow-md transition-transform duration-150 hover:bg-[#13264a]/95 active:scale-95 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
+          >
+            {isExporting ? (
+              <Check className="h-[18px] w-[18px] min-[410px]:h-5 min-[410px]:w-5 text-[#f2d27d]" />
+            ) : (
+              <Camera className="h-[18px] w-[18px] min-[410px]:h-5 min-[410px]:w-5" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={undoStack.length === 0}
+            aria-label="Rückgängig"
+            title="Rückgängig"
+            className="pointer-events-auto flex h-[38px] w-[38px] min-[410px]:h-11 min-[410px]:w-11 items-center justify-center rounded-full bg-[#0a172e]/90 border border-[#e7ca80]/30 text-[#f7ecd5] shadow-md transition-all duration-150 hover:bg-[#13264a]/95 active:scale-95 disabled:opacity-35 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
+          >
+            <RotateCcw className="h-[17px] w-[17px] min-[410px]:h-[19px] min-[410px]:w-[19px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setResetConfirmOpen(true)}
+            disabled={!hasResettableState}
+            aria-label="Alles zurücksetzen"
+            title="Alles zurücksetzen"
+            className="pointer-events-auto flex h-[38px] w-[38px] min-[410px]:h-11 min-[410px]:w-11 items-center justify-center rounded-full bg-[#0a172e]/90 border border-[#e7ca80]/30 text-[#f7ecd5] shadow-md transition-all duration-150 hover:bg-[#13264a]/95 active:scale-95 disabled:opacity-35 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
+          >
+            <Trash2 className="h-[17px] w-[17px] min-[410px]:h-[19px] min-[410px]:w-[19px]" />
+          </button>
+        </div>
+      )}
+
+      {/* Top-right floating action controls (3 Music-Note Track Buttons & Fullscreen) */}
+      {started && (
+        <div className="pointer-events-none fixed top-0 right-0 z-30 flex items-center gap-1.5 min-[410px]:gap-2 p-2.5 min-[410px]:p-3 pt-[max(0.625rem,env(safe-area-inset-top))] min-[410px]:pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.625rem,env(safe-area-inset-right))] min-[410px]:pr-[max(0.75rem,env(safe-area-inset-right))]">
+          {!immersiveFallback && (
+            <div
+              role="group"
+              aria-label="Hintergrundmusik auswählen"
+              className="pointer-events-auto flex h-[38px] min-[410px]:h-11 items-center gap-0.5 rounded-full bg-[#0a172e]/90 border border-[#e7ca80]/30 p-[3px] shadow-md"
+            >
+              {BACKGROUND_MUSIC_TRACKS.map((track, index) => {
+                const isActive = musicState.isPlaying && musicState.activeTrackIndex === index;
+                const NoteIcon = index === 0 ? Music2 : index === 1 ? Music : Music4;
+                return (
+                  <button
+                    key={track.id}
+                    type="button"
+                    onClick={() => handleSelectMusicTrack(index)}
+                    aria-pressed={isActive}
+                    aria-label={
+                      isActive
+                        ? `${track.label} pausieren`
+                        : `${track.label} abspielen`
+                    }
+                    title={
+                      isActive
+                        ? `${track.label} pausieren`
+                        : `${track.label} abspielen`
+                    }
+                    className={`relative flex h-[32px] w-[32px] min-[410px]:h-[38px] min-[410px]:w-[38px] items-center justify-center rounded-full transition-all duration-200 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+                      isActive
+                        ? 'bg-[#e7ca80]/26 text-[#fff3ca] ring-1 ring-[#f2d27d]/80 shadow-[0_0_12px_rgba(242,210,125,0.35)]'
+                        : 'text-[#cfd9eb]/78 hover:bg-white/8 hover:text-[#f8f0df]'
+                    }`}
+                  >
+                    <NoteIcon className="h-[15px] w-[15px] min-[410px]:h-[17px] min-[410px]:w-[17px] -translate-x-[2px] -translate-y-[1px]" />
+                    <span
+                      className={`absolute right-[4px] bottom-[4px] min-[410px]:right-[6px] min-[410px]:bottom-[5px] text-[9px] min-[410px]:text-[9.5px] font-semibold leading-none tracking-tight ${
+                        isActive ? 'text-[#ffe8a3]' : 'text-[#cfd9eb]/80'
+                      }`}
+                    >
+                      {track.id}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           )}
 
           <button
@@ -863,81 +982,18 @@ export default function App() {
             aria-pressed={isFullscreen}
             aria-label={isFullscreen ? 'Vollbildmodus beenden' : 'Vollbildmodus aktivieren'}
             title={isFullscreen ? 'Vollbildmodus beenden' : 'Vollbildmodus aktivieren'}
-            className={`pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full border shadow-md backdrop-blur-md transition-all duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+            className={`pointer-events-auto flex h-[38px] w-[38px] min-[410px]:h-11 min-[410px]:w-11 items-center justify-center rounded-full border shadow-md transition-all duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
               isFullscreen
-                ? 'bg-[#e7ca80]/22 border-[#f2d27d]/65 text-[#fff3ca] shadow-[0_0_12px_rgba(242,210,125,0.3)] hover:bg-[#e7ca80]/30'
-                : 'bg-[#0a172e]/78 border-[#e7ca80]/28 text-[#f7ecd5] hover:bg-[#13264a]/88'
+                ? 'bg-[#253147]/92 border-[#f2d27d]/65 text-[#fff3ca] shadow-[0_0_12px_rgba(242,210,125,0.3)] hover:bg-[#2f3e59]/95'
+                : 'bg-[#0a172e]/90 border-[#e7ca80]/30 text-[#f7ecd5] hover:bg-[#13264a]/95'
             }`}
           >
             {isFullscreen ? (
-              <Minimize className="h-[19px] w-[19px]" />
+              <Minimize className="h-[17px] w-[17px] min-[410px]:h-[19px] min-[410px]:w-[19px]" />
             ) : (
-              <Maximize className="h-[19px] w-[19px]" />
+              <Maximize className="h-[17px] w-[17px] min-[410px]:h-[19px] min-[410px]:w-[19px]" />
             )}
           </button>
-        </div>
-      )}
-
-      {/* Top-right floating action controls (Share/Camera & 3 Music-Note Track Buttons) */}
-      {started && !immersiveFallback && (
-        <div className="pointer-events-none fixed top-0 right-0 z-30 flex items-center gap-2 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))]">
-          <button
-            type="button"
-            onClick={handleShareOrSave}
-            disabled={isExporting}
-            aria-label="Bild speichern oder teilen"
-            title="Bild speichern oder teilen"
-            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#0a172e]/78 border border-[#e7ca80]/28 text-[#f7ecd5] shadow-md backdrop-blur-md transition-transform duration-150 hover:bg-[#13264a]/88 active:scale-95 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
-          >
-            {isExporting ? (
-              <Check className="h-5 w-5 text-[#f2d27d]" />
-            ) : (
-              <Camera className="h-5 w-5" />
-            )}
-          </button>
-
-          <div
-            role="group"
-            aria-label="Hintergrundmusik auswählen"
-            className="pointer-events-auto flex h-11 items-center gap-0.5 rounded-full bg-[#0a172e]/78 border border-[#e7ca80]/28 p-[3px] shadow-md backdrop-blur-md"
-          >
-            {BACKGROUND_MUSIC_TRACKS.map((track, index) => {
-              const isActive = musicState.isPlaying && musicState.activeTrackIndex === index;
-              const NoteIcon = index === 0 ? Music2 : index === 1 ? Music : Music4;
-              return (
-                <button
-                  key={track.id}
-                  type="button"
-                  onClick={() => handleSelectMusicTrack(index)}
-                  aria-pressed={isActive}
-                  aria-label={
-                    isActive
-                      ? `${track.label} pausieren`
-                      : `${track.label} abspielen`
-                  }
-                  title={
-                    isActive
-                      ? `${track.label} pausieren`
-                      : `${track.label} abspielen`
-                  }
-                  className={`relative flex h-[38px] w-[38px] items-center justify-center rounded-full transition-all duration-200 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
-                    isActive
-                      ? 'bg-[#e7ca80]/26 text-[#fff3ca] ring-1 ring-[#f2d27d]/80 shadow-[0_0_12px_rgba(242,210,125,0.35)]'
-                      : 'text-[#cfd9eb]/78 hover:bg-white/8 hover:text-[#f8f0df]'
-                  }`}
-                >
-                  <NoteIcon className="h-[17px] w-[17px] -translate-x-[2px] -translate-y-[1px]" />
-                  <span
-                    className={`absolute right-[6px] bottom-[5px] text-[9.5px] font-semibold leading-none tracking-tight ${
-                      isActive ? 'text-[#ffe8a3]' : 'text-[#cfd9eb]/80'
-                    }`}
-                  >
-                    {track.id}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
         </div>
       )}
 
@@ -946,11 +1002,14 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed left-1/2 top-[max(4.4rem,calc(env(safe-area-inset-top)+3.6rem))] z-40 -translate-x-1/2 rounded-xl bg-[#0b1830]/90 border border-[#e7ca80]/30 px-4 py-2 text-[13px] font-medium text-[#f8f0df] shadow-lg backdrop-blur-md whitespace-nowrap"
+          className="pointer-events-none fixed left-1/2 top-[max(4.4rem,calc(env(safe-area-inset-top)+3.6rem))] z-40 -translate-x-1/2 rounded-xl bg-[#0b1830]/95 border border-[#e7ca80]/32 px-4 py-2 text-[13px] font-medium text-[#f8f0df] shadow-lg whitespace-nowrap"
         >
           {toastMessage}
         </div>
       )}
+
+      {/* Centered festive ribbon banner for magical moments */}
+      {festiveBanner && <FestiveBanner key={festiveBanner.id} message={festiveBanner.message} />}
 
       {/* Slim Bottom Decoration Toolbar */}
       {started && !immersiveFallback && (
@@ -959,7 +1018,7 @@ export default function App() {
           baublePalette={baublePalette}
           natureVariant={natureVariant}
           garlandStyle={scene.garlandStyle}
-          paused={letterOpen || resetConfirmOpen}
+          paused={letterOpen || resetConfirmOpen || shareModalOpen}
           onSelectTool={setActiveTool}
           onSelectBaublePalette={setBaublePalette}
           onSelectNatureVariant={setNatureVariant}
@@ -968,15 +1027,26 @@ export default function App() {
       )}
 
       {/* Start Screen Welcome Card */}
-      {!started && <WelcomeOverlay onOpen={handleOpenGreetingCard} />}
+      {!started && <WelcomeOverlay senderName={senderName} onOpen={handleOpenGreetingCard} />}
 
       {/* Personal Christmas Greeting Letter Overlay */}
-      <GreetingLetterModal open={letterOpen} onClose={() => setLetterOpen(false)} />
+      <GreetingLetterModal
+        open={letterOpen}
+        senderName={senderName}
+        onClose={() => setLetterOpen(false)}
+      />
+
+      {/* Forward / Personalize Greeting Link Modal */}
+      <ShareGreetingModal
+        open={shareModalOpen}
+        onClose={() => setShareModalOpen(false)}
+        onNotify={showToast}
+      />
 
       {/* Gentle inline Reset Confirmation Dialog */}
       {resetConfirmOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-[#050c1b]/60 backdrop-blur-[3px]"
+          className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-[#050c1b]/74"
           role="dialog"
           aria-modal="true"
           aria-labelledby="reset-dialog-title"
@@ -984,7 +1054,7 @@ export default function App() {
             if (e.target === e.currentTarget) setResetConfirmOpen(false);
           }}
         >
-          <div className="animate-gentle-fade-up w-full max-w-[320px] rounded-2xl bg-[#0e1e3a]/95 border border-[#e7ca80]/28 p-6 text-center text-[#f7f1e3] shadow-2xl backdrop-blur-md">
+          <div className="animate-gentle-fade-up w-full max-w-[320px] rounded-2xl bg-[#0e1e3a]/97 border border-[#e7ca80]/30 p-6 text-center text-[#f7f1e3] shadow-2xl">
             <h2 id="reset-dialog-title" className="font-storybook text-[1.55rem] font-semibold mb-2">
               Alles zurücksetzen?
             </h2>
