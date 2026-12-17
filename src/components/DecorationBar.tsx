@@ -266,16 +266,41 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
           onClick={onCycleGarland}
         >
           <svg viewBox="0 0 24 24" className="h-[30px] w-[30px]" fill="none" aria-hidden="true">
-            <path
-              d="M3.5 8.5C7 16.5 17 16.5 20.5 8.5"
-              stroke={garlandStyle === 2 ? '#e04255' : '#f1cf79'}
-              strokeWidth="1.7"
-              strokeLinecap="round"
-            />
-            <circle cx="6.2" cy="12" r="1.5" fill="currentColor" />
-            <circle cx="10" cy="14.2" r="1.6" fill="currentColor" />
-            <circle cx="14" cy="14.2" r="1.6" fill="currentColor" />
-            <circle cx="17.8" cy="12" r="1.5" fill="currentColor" />
+            {garlandStyle === 2 ? (
+              <>
+                <path
+                  d="M3.5 8.5C7 16.5 17 16.5 20.5 8.5"
+                  stroke="#d9a127"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M4.2 6.8L5.4 11.4M6.8 9.2L4.6 13.4M8.5 10.7L7.3 15.8M10.8 11.6L10.3 17.2M13.2 11.6L13.7 17.2M15.5 10.7L16.7 15.8M17.2 9.2L19.4 13.4M19.8 6.8L18.6 11.4"
+                  stroke="#f7d872"
+                  strokeWidth="1.25"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M5.4 10.6L8.2 12.6M9.1 13.8L12 12.2M12 15.6L14.9 13.8M15.8 12.6L18.6 10.6"
+                  stroke="#fff5c8"
+                  strokeWidth="1.05"
+                  strokeLinecap="round"
+                />
+              </>
+            ) : (
+              <>
+                <path
+                  d="M3.5 8.5C7 16.5 17 16.5 20.5 8.5"
+                  stroke="#f1cf79"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                />
+                <circle cx="6.2" cy="12" r="1.5" fill="currentColor" />
+                <circle cx="10" cy="14.2" r="1.6" fill="currentColor" />
+                <circle cx="14" cy="14.2" r="1.6" fill="currentColor" />
+                <circle cx="17.8" cy="12" r="1.5" fill="currentColor" />
+              </>
+            )}
           </svg>
         </ToolButton>
 

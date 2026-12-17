@@ -211,6 +211,6 @@ export const GIFT_STYLES: Array<{
 export const GARLAND_LABELS: Record<number, string> = {
   0: 'Girlande',
   1: 'Goldperlen',
-  2: 'Samtband',
+  2: 'Lametta',
   3: 'Lichterglanz',
 };

@@ -216,11 +216,11 @@ export function triggerBulldozerReset(
       let color = '#e9c35f';
       let accent = '#fff1b8';
       if (garlandStyle === 1) {
-        color = i % 2 === 0 ? '#c41f32' : '#e6be58';
-        accent = '#fff1c4';
+        color = '#e6be58';
+        accent = '#fff3c8';
       } else if (garlandStyle === 2) {
-        color = i % 2 === 0 ? '#e8f1fb' : '#f1cf70';
-        accent = '#ffffff';
+        color = i % 2 === 0 ? '#e8b638' : '#f7d872';
+        accent = '#fff6ce';
       } else {
         color = '#ffe89c';
         accent = '#fff9de';
@@ -242,7 +242,7 @@ export function triggerBulldozerReset(
         style: garlandStyle,
         color,
         accent,
-        size: garlandStyle === 1 ? 7.5 + Math.random() * 4 : 4 + Math.random() * 2.5,
+        size: garlandStyle === 2 ? 7.5 + Math.random() * 3.5 : 4 + Math.random() * 2.5,
       });
     }
   }
@@ -540,24 +540,42 @@ export function drawFallingGarlandPieces(
     ctx.translate(gp.x, gp.y);
     ctx.rotate(gp.rotation);
 
-    if (gp.style === 1) {
-      // Curled crimson/gold festive ribbon snippet
-      ctx.strokeStyle = gp.color;
-      ctx.lineWidth = 3.2;
+    if (gp.style === 2) {
+      // Fluffy golden foil Lametta tinsel tuft
+      ctx.strokeStyle = '#a87216';
+      ctx.lineWidth = 2;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(-gp.size, -2);
-      ctx.quadraticCurveTo(0, gp.size * 0.55, gp.size, -1.5);
+      ctx.moveTo(-gp.size * 0.72, 0);
+      ctx.lineTo(gp.size * 0.72, 0);
+      ctx.stroke();
+
+      ctx.strokeStyle = gp.color;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (let b = -3; b <= 3; b++) {
+        const bx = (b / 3) * gp.size * 0.62;
+        const spread = gp.size * 0.56;
+        ctx.moveTo(bx, 0);
+        ctx.lineTo(bx - 1.8, -spread);
+        ctx.moveTo(bx, 0);
+        ctx.lineTo(bx + 1.8, spread);
+      }
       ctx.stroke();
 
       ctx.strokeStyle = gp.accent;
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 0.85;
       ctx.beginPath();
-      ctx.moveTo(-gp.size * 0.8, -1.5);
-      ctx.quadraticCurveTo(0, gp.size * 0.45, gp.size * 0.8, -1);
+      for (let b = -2; b <= 2; b++) {
+        const bx = (b / 2) * gp.size * 0.45;
+        ctx.moveTo(bx, 0);
+        ctx.lineTo(bx + 1.4, -gp.size * 0.45);
+        ctx.moveTo(bx, 0);
+        ctx.lineTo(bx - 1.4, gp.size * 0.45);
+      }
       ctx.stroke();
     } else {
-      // Shimmering pearl / fairy-light bead
+      // Shimmering gold pearl / fairy-light bead
       ctx.fillStyle = gp.color;
       ctx.beginPath();
       ctx.arc(0, 0, gp.size, 0, Math.PI * 2);

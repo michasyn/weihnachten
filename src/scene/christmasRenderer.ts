@@ -1582,58 +1582,137 @@ function drawGarlands(
         ctx.drawImage(beadSprite, pt.x - d * 0.5, pt.y - d * 0.5, d, d);
       }
     } else if (style === 2) {
-      // Style 2: Festive Crimson Velvet Ribbon with Gold Trim
-      const steps = 28;
-      const maxSteps = Math.max(2, Math.floor(steps * easedReveal));
+      // Style 2: Plush Golden Foil Lametta Tinsel Garland
+      const curveSteps = 30;
+      const maxCurveSteps = Math.max(2, Math.floor(curveSteps * easedReveal));
 
-      // Subtle drop shadow
-      ctx.strokeStyle = 'rgba(18, 8, 12, 0.35)';
-      ctx.lineWidth = 10;
+      // Soft dark contact shadow behind the garland so bright gold pops against evergreen boughs
+      ctx.strokeStyle = 'rgba(10, 14, 18, 0.36)';
+      ctx.lineWidth = 13;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      for (let i = 0; i <= maxSteps; i++) {
-        const pt = samplePoint(i / steps);
-        if (i === 0) ctx.moveTo(pt.x, pt.y + 2);
-        else ctx.lineTo(pt.x, pt.y + 2);
+      for (let i = 0; i <= maxCurveSteps; i++) {
+        const pt = samplePoint(i / curveSteps);
+        if (i === 0) ctx.moveTo(pt.x, pt.y + 2.6);
+        else ctx.lineTo(pt.x, pt.y + 2.6);
       }
       ctx.stroke();
 
-      // Gold outer edge
-      ctx.strokeStyle = '#e7be62';
-      ctx.lineWidth = 8.4;
+      // Warm antique-gold inner twisted core
+      ctx.strokeStyle = '#9c6812';
+      ctx.lineWidth = 4.4;
       ctx.beginPath();
-      for (let i = 0; i <= maxSteps; i++) {
-        const pt = samplePoint(i / steps);
+      for (let i = 0; i <= maxCurveSteps; i++) {
+        const pt = samplePoint(i / curveSteps);
         if (i === 0) ctx.moveTo(pt.x, pt.y);
         else ctx.lineTo(pt.x, pt.y);
       }
       ctx.stroke();
 
-      // Crimson velvet core
-      const ribGrad = ctx.createLinearGradient(x0, y0, x2, y2);
-      ribGrad.addColorStop(0, '#8d1927');
-      ribGrad.addColorStop(0.5, '#cc2b3d');
-      ribGrad.addColorStop(1, '#8c1a27');
-      ctx.strokeStyle = ribGrad;
-      ctx.lineWidth = 6.2;
-      ctx.beginPath();
-      for (let i = 0; i <= maxSteps; i++) {
-        const pt = samplePoint(i / steps);
-        if (i === 0) ctx.moveTo(pt.x, pt.y);
-        else ctx.lineTo(pt.x, pt.y);
-      }
-      ctx.stroke();
+      // Deterministic PRNG per swag so bristles remain steady during reveal & caching
+      let seed = ((sIdx + 1) * 2654435761) >>> 0;
+      const nextRand = () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
 
-      // Gentle silk highlight line
-      ctx.strokeStyle = `rgba(255, 224, 185, ${(0.22 + warmth * 0.16).toFixed(3)})`;
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      for (let i = 0; i <= maxSteps; i++) {
-        const pt = samplePoint(i / steps);
-        if (i === 0) ctx.moveTo(pt.x, pt.y - 1.5);
-        else ctx.lineTo(pt.x, pt.y - 1.5);
+      const stationCount = 68 + sIdx * 18;
+      const maxStations = Math.max(3, Math.floor(stationCount * easedReveal));
+
+      // Pre-collect bristle coordinates per metallic tone layer for fast batched strokes
+      const deepGoldSegs: number[] = [];
+      const richGoldSegs: number[] = [];
+      const brightGoldSegs: number[] = [];
+      const highlightSegs: number[] = [];
+      const glintDots: number[] = [];
+
+      for (let i = 0; i <= stationCount; i++) {
+        const u = i / stationCount;
+        const pt = samplePoint(u);
+        const dx = 2 * (1 - u) * (cx - x0) + 2 * u * (x2 - cx);
+        const dy = 2 * (1 - u) * (cy - y0) + 2 * u * (y2 - cy);
+        const tanAngle = Math.atan2(dy, dx);
+        const endTaper = 0.62 + 0.38 * Math.min(1, u * 10, (1 - u) * 10);
+        const visible = i <= maxStations;
+
+        // 7 radiating fine foil bristles per station (3-4 per side + angled cross-strands)
+        for (let b = 0; b < 7; b++) {
+          const r1 = nextRand();
+          const r2 = nextRand();
+          const r3 = nextRand();
+          const r4 = nextRand();
+          if (!visible) continue;
+
+          const side = b % 2 === 0 ? 1 : -1;
+          // Outward splayed bristle angle with natural feathering variation
+          const splay = side * (0.48 + r1 * 1.15) + (r2 - 0.5) * 0.42;
+          const angle = tanAngle + splay;
+          const baseJitter = (r3 - 0.5) * 2.6;
+          const perpAngle = tanAngle + Math.PI * 0.5;
+          const bx = pt.x + Math.cos(perpAngle) * baseJitter;
+          const by = pt.y + Math.sin(perpAngle) * baseJitter;
+          const len = (5.2 + r4 * 5.2) * endTaper;
+          const ex = bx + Math.cos(angle) * len;
+          const ey = by + Math.sin(angle) * len;
+
+          if (b === 0 || b === 1) {
+            deepGoldSegs.push(bx, by, ex, ey);
+          } else if (b === 2 || b === 3 || b === 4) {
+            richGoldSegs.push(bx, by, ex, ey);
+          } else if (b === 5) {
+            brightGoldSegs.push(bx, by, ex, ey);
+          } else {
+            // Luminous top-catching foil needles slightly shorter and crisper
+            const hx = bx + Math.cos(angle) * len * 0.88;
+            const hy = by + Math.sin(angle) * len * 0.88;
+            highlightSegs.push(bx, by, hx, hy);
+            if (r1 > 0.58) {
+              glintDots.push(
+                bx + Math.cos(angle) * len * (0.42 + r2 * 0.42),
+                by + Math.sin(angle) * len * (0.42 + r2 * 0.42),
+                0.75 + r3 * 0.65
+              );
+            }
+          }
+        }
       }
-      ctx.stroke();
+
+      const strokeBatch = (segs: number[], color: string, width: number) => {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (let k = 0; k < segs.length; k += 4) {
+          ctx.moveTo(segs[k], segs[k + 1]);
+          ctx.lineTo(segs[k + 2], segs[k + 3]);
+        }
+        ctx.stroke();
+      };
+
+      // Layer 1: Warm bronze-gold under-bristles for depth
+      strokeBatch(deepGoldSegs, '#b97e1a', 1.5);
+      // Layer 2: Rich saturated metallic gold main plush body
+      strokeBatch(richGoldSegs, '#e8b638', 1.25);
+      // Layer 3: Sunlit champagne-gold outer sheen
+      strokeBatch(brightGoldSegs, '#f9dc79', 1.05);
+      // Layer 4: Crisp white-gold foil glints (subtly brightened by candlelight warmth)
+      strokeBatch(
+        highlightSegs,
+        `rgba(255, 246, 198, ${(0.76 + warmth * 0.22).toFixed(3)})`,
+        0.82
+      );
+
+      // Tiny crisp specular sparkle flecks along the golden Lametta
+      ctx.fillStyle = `rgba(255, 252, 228, ${(0.72 + warmth * 0.26).toFixed(3)})`;
+      ctx.beginPath();
+      for (let k = 0; k < glintDots.length; k += 3) {
+        const gx = glintDots[k];
+        const gy = glintDots[k + 1];
+        const gr = glintDots[k + 2];
+        ctx.moveTo(gx + gr, gy);
+        ctx.arc(gx, gy, gr, 0, Math.PI * 2);
+      }
+      ctx.fill();
     } else if (style === 3) {
       // Style 3: Shimmering Fairy-Light & Silver-Gold Star Garland
       const steps = 26;

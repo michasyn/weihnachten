@@ -584,7 +584,11 @@ export default function App() {
       garlandChangedAt: now,
     }));
     setUndoStack((prev) => [...prev, { type: 'garland', previousStyle: prevStyle }]);
-    soundEngine.playGarlandCycle(nextStyle > 0);
+    if (nextStyle === 2) {
+      soundEngine.playMehrLametta();
+    } else {
+      soundEngine.playGarlandCycle(nextStyle > 0);
+    }
 
     if (nextStyle > 0 && ambientRef.current) {
       spawnSparkles(ambientRef.current, 200, 315, 10, now, '#ffe9a8');

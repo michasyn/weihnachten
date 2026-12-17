@@ -49,10 +49,15 @@ class ChristmasSoundEngine {
   private santaLaughLoading: Promise<AudioBuffer | null> | null = null;
   private activeSantaSource: AudioBufferSourceNode | null = null;
   private activeSantaAudioEl: HTMLAudioElement | null = null;
+  private lamettaBuffer: AudioBuffer | null = null;
+  private lamettaLoading: Promise<AudioBuffer | null> | null = null;
+  private activeLamettaSource: AudioBufferSourceNode | null = null;
+  private activeLamettaAudioEl: HTMLAudioElement | null = null;
   private readonly santaHoHoHoSrc =
     './assets/aistudio/freesound_community-hohoho-36506_474a2bcc.mp3';
   private readonly santaLaughSrc =
     './assets/aistudio/koiroylers-man-laughing-355974_4c15d3bc.mp3';
+  private readonly lamettaSrc = './assets/aistudio/mehr-lametta_ddcd76e9.mp3';
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -327,6 +332,7 @@ class ChristmasSoundEngine {
     this.playWelcomeChord();
     void this.preloadSantaHoHoHo();
     void this.preloadSantaLaugh();
+    void this.preloadLametta();
 
     if (this.isMusicPlaying) return;
     this.startTrackAtIndex(this.activeTrackIndex, 2200);
@@ -497,6 +503,117 @@ class ChristmasSoundEngine {
     } catch {
       // Ignore playback restriction errors
     }
+  }
+
+  /** Preloads & decodes the uploaded "Früher war mehr Lametta!" MP3 into Web Audio memory */
+  private preloadLametta(): Promise<AudioBuffer | null> {
+    if (this.lamettaBuffer) {
+      return Promise.resolve(this.lamettaBuffer);
+    }
+    if (this.lamettaLoading) {
+      return this.lamettaLoading;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx || typeof fetch !== 'function') {
+      return Promise.resolve(null);
+    }
+
+    this.lamettaLoading = fetch(this.lamettaSrc)
+      .then((res) => {
+        if (!res.ok) throw new Error('Failed to load Lametta audio');
+        return res.arrayBuffer();
+      })
+      .then((arrayBuf) => ctx.decodeAudioData(arrayBuf.slice(0)))
+      .then((decoded) => {
+        this.lamettaBuffer = decoded;
+        return decoded;
+      })
+      .catch(() => {
+        this.lamettaLoading = null;
+        return null;
+      });
+
+    return this.lamettaLoading;
+  }
+
+  private stopActiveLamettaVoice(): void {
+    if (this.activeLamettaSource) {
+      try {
+        this.activeLamettaSource.stop();
+      } catch {
+        // Already stopped
+      }
+      this.activeLamettaSource = null;
+    }
+    if (this.activeLamettaAudioEl) {
+      try {
+        this.activeLamettaAudioEl.pause();
+        this.activeLamettaAudioEl.currentTime = 0;
+      } catch {
+        // Ignore reset errors
+      }
+    }
+  }
+
+  private playLamettaBuffer(audioCtx: AudioContext, buffer: AudioBuffer): void {
+    const src = audioCtx.createBufferSource();
+    src.buffer = buffer;
+
+    const gain = audioCtx.createGain();
+    gain.gain.setValueAtTime(0.56, audioCtx.currentTime);
+
+    src.connect(gain);
+    this.routeToStage(audioCtx, gain, 0, 0.14, buffer.duration + 0.15);
+
+    this.activeLamettaSource = src;
+    src.onended = () => {
+      if (this.activeLamettaSource === src) {
+        this.activeLamettaSource = null;
+      }
+    };
+    src.start(audioCtx.currentTime);
+  }
+
+  private playLamettaAudioFallback(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const audio = this.activeLamettaAudioEl ?? new Audio(this.lamettaSrc);
+      audio.src = this.lamettaSrc;
+      audio.volume = 0.56;
+      audio.currentTime = 0;
+      this.activeLamettaAudioEl = audio;
+      const p = audio.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {});
+      }
+    } catch {
+      // Ignore playback restriction errors
+    }
+  }
+
+  /** Plays the uploaded "Früher war mehr Lametta!" clip when the Lametta garland appears */
+  public playMehrLametta(): void {
+    const ctx = this.ensureContext();
+    this.stopActiveLamettaVoice();
+
+    if (ctx && this.lamettaBuffer) {
+      this.playLamettaBuffer(ctx, this.lamettaBuffer);
+      return;
+    }
+
+    if (ctx) {
+      void this.preloadLametta().then((decoded) => {
+        if (decoded && this.ctx) {
+          this.stopActiveLamettaVoice();
+          this.playLamettaBuffer(this.ctx, decoded);
+        } else {
+          this.playLamettaAudioFallback();
+        }
+      });
+      return;
+    }
+
+    this.playLamettaAudioFallback();
   }
 
   /**
