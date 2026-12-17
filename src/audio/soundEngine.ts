@@ -560,7 +560,7 @@ class ChristmasSoundEngine {
     src.buffer = buffer;
 
     const gain = audioCtx.createGain();
-    gain.gain.setValueAtTime(0.56, audioCtx.currentTime);
+    gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
 
     src.connect(gain);
     this.routeToStage(audioCtx, gain, 0, 0.14, buffer.duration + 0.15);
@@ -579,7 +579,7 @@ class ChristmasSoundEngine {
     try {
       const audio = this.activeLamettaAudioEl ?? new Audio(this.lamettaSrc);
       audio.src = this.lamettaSrc;
-      audio.volume = 0.56;
+      audio.volume = 0.2;
       audio.currentTime = 0;
       this.activeLamettaAudioEl = audio;
       const p = audio.play();

@@ -94,7 +94,7 @@ export interface ResetSequenceState {
 
 export const TREE_SHAKE_DURATION_MS = 4000;
 const BULLDOZER_DELAY_MS = 1350;
-const BULLDOZER_SCALE = 2;
+const BULLDOZER_SCALE = 1.4;
 const BULLDOZER_BLADE_LEAD = 68 * BULLDOZER_SCALE;
 
 export function createResetSequenceState(): ResetSequenceState {
@@ -197,8 +197,8 @@ export function triggerBulldozerReset(
       landed: false,
       bounces: 0,
       pushed: false,
-      scoopOffsetX: -(8 + Math.random() * 42),
-      scoopLiftY: -(4 + Math.random() * 42),
+      scoopOffsetX: -(6 + Math.random() * 29),
+      scoopLiftY: -(3 + Math.random() * 29),
     };
   });
 
@@ -237,8 +237,8 @@ export function triggerBulldozerReset(
         groundY: 586 + Math.random() * 26,
         landed: false,
         pushed: false,
-        scoopOffsetX: -(6 + Math.random() * 46),
-        scoopLiftY: -(3 + Math.random() * 36),
+        scoopOffsetX: -(4 + Math.random() * 32),
+        scoopLiftY: -(2 + Math.random() * 25),
         style: garlandStyle,
         color,
         accent,
@@ -254,8 +254,8 @@ export function triggerBulldozerReset(
     y: gift.y,
     rotation: 0,
     pushed: false,
-    scoopOffsetX: -(10 + ((idx * 19) % 36)),
-    scoopLiftY: -(4 + ((idx * 13) % 32)),
+    scoopOffsetX: -(7 + ((idx * 13) % 25)),
+    scoopLiftY: -(3 + ((idx * 9) % 22)),
     wobblePhase: idx * 1.4 + Math.random() * 2,
   }));
 
@@ -270,8 +270,8 @@ export function triggerBulldozerReset(
   }
 
   // Always enter cleanly from outside the right screen border and exit cleanly past the left border
-  const startX = Math.max(460, stageRightEdge) + 190;
-  const endX = Math.min(-60, stageLeftEdge) - 180;
+  const startX = Math.max(460, stageRightEdge) + 140;
+  const endX = Math.min(-60, stageLeftEdge) - 135;
   const speed = 220; // steady, charming cartoon bulldozer speed in virtual stage units/sec
   const travelDistance = Math.max(260, startX - endX);
   const driveDurationSec = travelDistance / speed;
@@ -368,13 +368,13 @@ export function stepResetSequence(
     // Cartoon exhaust clouds puffing from the scaled chimney stack
     if (now >= b.nextExhaustAt) {
       state.exhaustPuffs.push({
-        x: b.x - 15 * BULLDOZER_SCALE + (Math.random() - 0.5) * 5,
+        x: b.x - 15 * BULLDOZER_SCALE + (Math.random() - 0.5) * 4,
         y: b.groundY - 79 * BULLDOZER_SCALE,
-        vx: 20 + Math.random() * 18,
-        vy: -(30 + Math.random() * 18),
-        radius: 8.5 + Math.random() * 4.5,
+        vx: 16 + Math.random() * 14,
+        vy: -(24 + Math.random() * 14),
+        radius: 6.0 + Math.random() * 3.2,
         bornAt: now,
-        lifeMs: 980 + Math.random() * 380,
+        lifeMs: 920 + Math.random() * 340,
       });
       b.nextExhaustAt = now + 150 + Math.random() * 75;
     }
