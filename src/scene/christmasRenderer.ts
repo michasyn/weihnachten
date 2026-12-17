@@ -26,7 +26,7 @@ import {
   PainterlyStar,
   paintStaticPainterlyBackdrop,
 } from './painterlyBackdrop';
-import { drawRealisticSpruceTree } from './realisticTreeCache';
+import { drawCharredBareTree, drawRealisticSpruceTree } from './realisticTreeCache';
 import {
   createMagicState,
   drawAuroraBorealis,
@@ -66,9 +66,19 @@ import {
   triggerSantaVisit,
   tryTapSantaVisit,
 } from './santaVisit';
+import {
+  createFireRescueState,
+  drawFireAmbientGlow,
+  drawFireRescueOverlay,
+  FireRescueStepEvents,
+  isFireRescueActive,
+  stepFireRescue,
+  TreeFireRescueState,
+  triggerTreeFireRescue,
+} from './treeFireRescue';
 
 export { triggerAngelVeil, triggerMeteorShower, triggerSleighFlyby };
-export type { SantaTapResult };
+export type { FireRescueStepEvents, SantaTapResult };
 
 export interface StageTransform {
   scale: number;
@@ -174,6 +184,7 @@ export interface RendererAmbientState {
   magic: MagicSceneState;
   resetSequence: ResetSequenceState;
   santaVisit: SantaVisitState;
+  fireRescue: TreeFireRescueState;
   warmth: number;
   /** Smoothly interpolated snowfall intensity (0 = gentle calm snow, 1 = dense festive flurry with breeze) */
   snowIntensity: number;
@@ -192,6 +203,7 @@ export function createAmbientState(): RendererAmbientState {
     magic: createMagicState(),
     resetSequence: createResetSequenceState(),
     santaVisit: createSantaVisitState(),
+    fireRescue: createFireRescueState(),
     warmth: 0,
     snowIntensity: 0,
     parallax: { x: 0, y: 0, targetX: 0, targetY: 0 },
@@ -201,6 +213,21 @@ export function createAmbientState(): RendererAmbientState {
 
 export function isResetAnimationActive(ambient: RendererAmbientState): boolean {
   return isBulldozerResetActive(ambient.resetSequence);
+}
+
+export function isFireRescueSequenceActive(ambient: RendererAmbientState): boolean {
+  return isFireRescueActive(ambient.fireRescue);
+}
+
+export function startTreeFireRescue(
+  ambient: RendererAmbientState,
+  transform: StageTransform,
+  now: number
+): boolean {
+  const stageRightEdge = (transform.width - transform.offsetX) / Math.max(0.2, transform.scale);
+  const stageLeftEdge = -transform.offsetX / Math.max(0.2, transform.scale);
+  dismissSantaVisit(ambient.santaVisit, now);
+  return triggerTreeFireRescue(ambient.fireRescue, now, stageLeftEdge, stageRightEdge);
 }
 
 export function isWavingSantaActive(ambient: RendererAmbientState): boolean {
@@ -401,13 +428,14 @@ export function stepAmbient(
   now: number,
   reducedMotion: boolean,
   started = false
-): void {
+): FireRescueStepEvents {
   const dt = Math.min(0.05, Math.max(0.001, (now - ambient.lastFrameTime) / 1000));
   ambient.lastFrameTime = now;
 
   stepMagicState(ambient.magic, scene, now, dt, started, reducedMotion);
   stepResetSequence(ambient.resetSequence, now, dt);
   stepSantaVisit(ambient.santaVisit, now);
+  const fireEvents = stepFireRescue(ambient.fireRescue, now, dt);
 
   const targetWarmth = computeTargetWarmth(scene);
   const lerpRate = Math.min(1, dt * 3.8);
@@ -464,6 +492,8 @@ export function stepAmbient(
       p.radius += 5.5 * dt;
     }
   }
+
+  return fireEvents;
 }
 
 /**
@@ -687,6 +717,9 @@ export function renderChristmasScene(
   if (warmth > 0.01) {
     drawTreeAmbientGlow(ctx, warmth, t);
   }
+  if (!useDirectBackdrop) {
+    drawFireAmbientGlow(ctx, ambient.fireRescue, now);
+  }
 
   if (useDirectBackdrop) {
     // Direct full-resolution vector composite for crisp 1080x1920 PNG export
@@ -706,6 +739,7 @@ export function renderChristmasScene(
   } else {
     const treeShake = getTreeShakeTransform(ambient.resetSequence, now);
     const resetSeq = ambient.resetSequence;
+    const fireSeq = ambient.fireRescue;
 
     ctx.save();
     if (treeShake.active) {
@@ -714,38 +748,111 @@ export function renderChristmasScene(
       ctx.translate(-TREE_CENTER_X, -560);
     }
 
-    // Live cached composite: static tree, shadow, revealed ribbon/bead garlands, settled ornaments & settled gifts
-    // render in ONE fast texture blit instead of re-vectorizing dozens of ornaments 33x/second!
-    const liveSplit = updateAndDrawCachedTreeStage(ctx, scene, ambient, scale, warmth, now);
+    const liveSplit = updateAndDrawCachedTreeStage(
+      ctx,
+      scene,
+      ambient,
+      scale,
+      warmth,
+      now,
+      fireSeq.active
+    );
 
-    // Animated garlands (Style 3 fairy lights, or Style 1/2 during their initial 420ms reveal sweep)
-    if (liveSplit.drawLiveGarland) {
-      drawGarlands(ctx, scene.garlandStyle, scene.garlandChangedAt, now, warmth, t);
-    }
+    if (fireSeq.active) {
+      // Custom fire / charred skeleton / angel magic restoration compositing
+      drawTreeSnowShadow(ctx, warmth);
 
-    // Only freshly-placed ornaments still completing their brief 3.6s pendulum swing draw live
-    for (let i = 0; i < liveSplit.activeOrnaments.length; i++) {
-      drawOrnament(ctx, liveSplit.activeOrnaments[i], scene, warmth, now);
-    }
+      if (fireSeq.phase === 'angel_magic' && fireSeq.restoreProgress > 0) {
+        const sweepY = fireSeq.restoreSweepY;
 
-    // Ornaments still clinging briefly to the shaking tree right before popping off
-    for (let i = 0; i < resetSeq.fallingOrnaments.length; i++) {
-      const fo = resetSeq.fallingOrnaments[i];
-      if (now < fo.releaseAt) {
-        drawOrnament(ctx, fo.ornament, scene, warmth, now);
+        // Bottom portion below magic sweep: charred bare branches waiting to be restored
+        if (sweepY < 586) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(0, sweepY, STAGE_W, STAGE_H - sweepY);
+          ctx.clip();
+          drawCharredBareTree(ctx);
+          ctx.restore();
+        }
+
+        // Top portion above magic sweep: lush fresh green spruce + fresh candles & star blooming back!
+        if (sweepY > 96) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(0, 0, STAGE_W, sweepY);
+          ctx.clip();
+          drawChristmasTreeFoliage(ctx, warmth);
+          for (let i = 0; i < scene.candles.length; i++) {
+            drawCandle(ctx, scene.candles[i], now, t);
+          }
+          drawTreetopStar(ctx, scene.starLit, scene.starChangedAt, now, t);
+          ctx.restore();
+        }
+      } else {
+        // Cross-fade smoothly from lush green spruce -> bare charred skeleton during fire
+        const greenAlpha = Math.max(0, 1 - fireSeq.charProgress);
+        if (greenAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = greenAlpha;
+          if (ambient.treeCompositeCache) {
+            ctx.drawImage(
+              ambient.treeCompositeCache.mainCanvas,
+              TREE_CACHE_X,
+              TREE_CACHE_Y,
+              TREE_CACHE_W,
+              TREE_CACHE_H
+            );
+          }
+          if (liveSplit.drawLiveGarland) {
+            drawGarlands(ctx, scene.garlandStyle, scene.garlandChangedAt, now, warmth, t);
+          }
+          for (let i = 0; i < liveSplit.activeOrnaments.length; i++) {
+            drawOrnament(ctx, liveSplit.activeOrnaments[i], scene, warmth, now);
+          }
+          for (let i = 0; i < scene.candles.length; i++) {
+            drawCandle(ctx, scene.candles[i], now, t);
+          }
+          drawTreetopStar(ctx, scene.starLit, scene.starChangedAt, now, t);
+          ctx.restore();
+        }
+
+        if (fireSeq.charProgress > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = Math.min(1, fireSeq.charProgress);
+          drawCharredBareTree(ctx);
+          ctx.restore();
+        }
       }
+    } else {
+      // Animated garlands (Style 3 fairy lights, or Style 1/2 during their initial 420ms reveal sweep)
+      if (liveSplit.drawLiveGarland) {
+        drawGarlands(ctx, scene.garlandStyle, scene.garlandChangedAt, now, warmth, t);
+      }
+
+      // Only freshly-placed ornaments still completing their brief 3.6s pendulum swing draw live
+      for (let i = 0; i < liveSplit.activeOrnaments.length; i++) {
+        drawOrnament(ctx, liveSplit.activeOrnaments[i], scene, warmth, now);
+      }
+
+      // Ornaments still clinging briefly to the shaking tree right before popping off
+      for (let i = 0; i < resetSeq.fallingOrnaments.length; i++) {
+        const fo = resetSeq.fallingOrnaments[i];
+        if (now < fo.releaseAt) {
+          drawOrnament(ctx, fo.ornament, scene, warmth, now);
+        }
+      }
+
+      // 13. 12 Fixed Candles + local golden light pools
+      for (let i = 0; i < scene.candles.length; i++) {
+        drawCandle(ctx, scene.candles[i], now, t);
+      }
+
+      // 14. Treetop Star (pre-rendered metallic sprites + rotating starburst)
+      drawTreetopStar(ctx, scene.starLit, scene.starChangedAt, now, t);
+
+      // 15b. Tree-anchored magic overlays (3-angel golden crown halo & wish shimmer wave)
+      drawTreeMagicOverlays(ctx, ambient.magic, now, t);
     }
-
-    // 13. 12 Fixed Candles + local golden light pools
-    for (let i = 0; i < scene.candles.length; i++) {
-      drawCandle(ctx, scene.candles[i], now, t);
-    }
-
-    // 14. Treetop Star (pre-rendered metallic sprites + rotating starburst)
-    drawTreetopStar(ctx, scene.starLit, scene.starChangedAt, now, t);
-
-    // 15b. Tree-anchored magic overlays (3-angel golden crown halo & wish shimmer wave)
-    drawTreeMagicOverlays(ctx, ambient.magic, now, t);
     ctx.restore(); // end tree shake transform (ground gifts & bulldozer stay grounded in snow)
 
     // 15. Gifts layered around the special heirloom greeting gift
@@ -799,6 +906,9 @@ export function renderChristmasScene(
     for (let i = 0; i < liveSplit.activeFrontGifts.length; i++) {
       drawUserGift(ctx, liveSplit.activeFrontGifts[i], warmth, now);
     }
+
+    // Fire flames, water jet, Firefighter Santa (Blaulicht helmet) & flying Christmas Angel
+    drawFireRescueOverlay(ctx, fireSeq, now);
   }
 
   // 16. Sparkles & candle blow-out smoke
@@ -874,7 +984,8 @@ function updateAndDrawCachedTreeStage(
   ambient: RendererAmbientState,
   stageScale: number,
   warmth: number,
-  now: number
+  now: number,
+  skipMainDraw = false
 ): LiveStageSplit {
   const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 1.5) : 1;
   const cacheScale = Math.min(2, Math.max(1.25, Math.round(stageScale * dpr * 4) / 4));
@@ -1013,7 +1124,9 @@ function updateAndDrawCachedTreeStage(
     ambient.treeCompositeCache = cache;
   }
 
-  ctx.drawImage(cache.mainCanvas, TREE_CACHE_X, TREE_CACHE_Y, TREE_CACHE_W, TREE_CACHE_H);
+  if (!skipMainDraw) {
+    ctx.drawImage(cache.mainCanvas, TREE_CACHE_X, TREE_CACHE_Y, TREE_CACHE_W, TREE_CACHE_H);
+  }
 
   return {
     drawLiveGarland,

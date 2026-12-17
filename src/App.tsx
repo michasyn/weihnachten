@@ -17,6 +17,7 @@ import {
   dismissWavingSanta,
   exportSceneToPngBlob,
   getMoonScreenMetrics,
+  isFireRescueSequenceActive,
   isResetAnimationActive,
   isWavingSantaActive,
   renderChristmasScene,
@@ -27,6 +28,7 @@ import {
   StageTransform,
   startBulldozerResetAnimation,
   startEmptyTreeShake,
+  startTreeFireRescue,
   stepAmbient,
   triggerAngelVeil,
   triggerMeteorShower,
@@ -167,6 +169,8 @@ export default function App() {
   const sleighSecretRef = useRef(false);
   const santaGiftMilestoneRef = useRef(false);
   const wishIndexRef = useRef(0);
+  const candleLightTimestampsRef = useRef<number[]>([]);
+  const resetAfterFireRef = useRef<() => void>(() => {});
 
   const toastTimerRef = useRef<number | null>(null);
   const showToast = useCallback((message: string) => {
@@ -313,7 +317,14 @@ export default function App() {
         return;
       }
       const ambient = ambientRef.current;
-      if (!ambient || isResetAnimationActive(ambient) || isWavingSantaActive(ambient)) return;
+      if (
+        !ambient ||
+        isResetAnimationActive(ambient) ||
+        isFireRescueSequenceActive(ambient) ||
+        isWavingSantaActive(ambient)
+      ) {
+        return;
+      }
 
       const now = performance.now();
       if (ambient.santaVisit.nextAutoVisitAt === 0) {
@@ -399,7 +410,28 @@ export default function App() {
       const targetParallax = parallaxController.getTarget();
       ambient.parallax.targetX = targetParallax.x;
       ambient.parallax.targetY = targetParallax.y;
-      stepAmbient(ambient, sceneRef.current, now, prefersReducedMotion, startedRef.current);
+      const fireEvents = stepAmbient(
+        ambient,
+        sceneRef.current,
+        now,
+        prefersReducedMotion,
+        startedRef.current
+      );
+      if (fireEvents.shouldClearScene) {
+        resetAfterFireRef.current();
+      }
+      if (fireEvents.shouldPlaySiren) {
+        soundEngine.playFireTruckSiren();
+      }
+      if (fireEvents.shouldPlayWater) {
+        soundEngine.playFireHoseWater();
+      }
+      if (fireEvents.shouldPlayCharredSizzle) {
+        soundEngine.playCharredSmokeSizzle();
+      }
+      if (fireEvents.shouldPlayAngelMagic) {
+        soundEngine.playAngelTreeRestoreMagic();
+      }
       renderChristmasScene(
         ctx,
         sceneRef.current,
@@ -591,7 +623,7 @@ export default function App() {
     const ambient = ambientRef.current;
     const current = sceneRef.current;
     if (!ambient || !hasAnyResettableItems(current)) return;
-    if (isResetAnimationActive(ambient)) return;
+    if (isResetAnimationActive(ambient) || isFireRescueSequenceActive(ambient)) return;
 
     const now = performance.now();
     const hadOrnamentsOrGarland = current.ornaments.length > 0 || current.garlandStyle > 0;
@@ -619,6 +651,7 @@ export default function App() {
       heavySnow: false,
     }));
     setUndoStack([]);
+    candleLightTimestampsRef.current = [];
     allLightsSecretRef.current = false;
     angelChoirSecretRef.current = false;
     sleighSecretRef.current = false;
@@ -637,6 +670,41 @@ export default function App() {
     showToast(hasBulldozer ? 'Weihnachtsbaum wird abgeräumt' : 'Weihnachtsbaum zurückgesetzt');
   }, [showToast]);
 
+  const handleResetAfterFire = useCallback(() => {
+    const now = performance.now();
+    setScene((prev) => ({
+      ...prev,
+      candles: prev.candles.map((c) => (c.lit ? { ...c, lit: false, changedAt: now } : c)),
+      starLit: false,
+      starChangedAt: prev.starLit ? now : prev.starChangedAt,
+      ornaments: [],
+      gifts: [],
+      garlandStyle: 0,
+      garlandChangedAt: now,
+      heavySnow: false,
+    }));
+    setUndoStack([]);
+    candleLightTimestampsRef.current = [];
+    allLightsSecretRef.current = false;
+    angelChoirSecretRef.current = false;
+    sleighSecretRef.current = false;
+    santaGiftMilestoneRef.current = false;
+    if (santaDelayTimerRef.current !== null) {
+      window.clearTimeout(santaDelayTimerRef.current);
+      santaDelayTimerRef.current = null;
+    }
+    if (ambientRef.current) {
+      ambientRef.current.magic.auroraSurgeUntil = 0;
+    }
+    if (bannerTimerRef.current !== null) {
+      window.clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = null;
+    }
+    setFestiveBanner(null);
+  }, []);
+
+  resetAfterFireRef.current = handleResetAfterFire;
+
   const handleShakeGesture = useCallback(() => {
     if (
       !startedRef.current ||
@@ -648,7 +716,7 @@ export default function App() {
       return;
     }
     const ambient = ambientRef.current;
-    if (!ambient || isResetAnimationActive(ambient)) return;
+    if (!ambient || isResetAnimationActive(ambient) || isFireRescueSequenceActive(ambient)) return;
 
     if (hasAnyResettableItems(sceneRef.current)) {
       handleAnimatedReset();
@@ -664,6 +732,7 @@ export default function App() {
   const handleCanvasPointerDown = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
       if (!started || letterOpen || shareModalOpen || installModalOpen || menuOpen) return;
+      if (ambientRef.current && isFireRescueSequenceActive(ambientRef.current)) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
 
@@ -839,6 +908,24 @@ export default function App() {
           soundEngine.playCandleLight(target.freq);
           if (ambientRef.current) {
             spawnSparkles(ambientRef.current, target.x, target.y - 24, 9, now, '#ffe590');
+          }
+
+          // Detect lighting candles too fast (5 candles within 2.6 seconds) -> Christmas Tree Fire!
+          const recentLights = candleLightTimestampsRef.current.filter((ts) => now - ts <= 2600);
+          recentLights.push(now);
+          candleLightTimestampsRef.current = recentLights;
+
+          if (
+            recentLights.length >= 5 &&
+            ambientRef.current &&
+            !isResetAnimationActive(ambientRef.current) &&
+            !isFireRescueSequenceActive(ambientRef.current)
+          ) {
+            candleLightTimestampsRef.current = [];
+            if (startTreeFireRescue(ambientRef.current, transformRef.current, now)) {
+              soundEngine.playTreeFireIgnite();
+              showToast('Oh nein! Zu schnell angezündet – der Baum brennt!');
+            }
           }
         } else {
           soundEngine.playCandleBlowOut();

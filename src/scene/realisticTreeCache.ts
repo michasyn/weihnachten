@@ -773,3 +773,177 @@ export function drawRealisticSpruceTree(
 
   ctx.restore();
 }
+
+let cachedCharredTree: HTMLCanvasElement | null = null;
+
+function buildCharredTreeCanvas(): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(TREE_BOX_W * SUPERSAMPLE);
+  canvas.height = Math.round(TREE_BOX_H * SUPERSAMPLE);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  ctx.save();
+  ctx.scale(SUPERSAMPLE, SUPERSAMPLE);
+  ctx.translate(-TREE_BOX_X, -TREE_BOX_Y);
+
+  const rand = mulberry32(99122026);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // 1. Charred central wooden spruce trunk tapering cleanly from snow base up to bare spire tip
+  const trunkGrad = ctx.createLinearGradient(TREE_CENTER_X - 11, 118, TREE_CENTER_X + 11, 565);
+  trunkGrad.addColorStop(0, '#2a272a');
+  trunkGrad.addColorStop(0.42, '#141215');
+  trunkGrad.addColorStop(0.75, '#0b0a0d');
+  trunkGrad.addColorStop(1, '#1e1b20');
+  ctx.fillStyle = trunkGrad;
+  ctx.beginPath();
+  ctx.moveTo(TREE_CENTER_X - 1.4, 114);
+  ctx.lineTo(TREE_CENTER_X + 1.4, 114);
+  ctx.quadraticCurveTo(TREE_CENTER_X + 5.5, 340, TREE_CENTER_X + 10.5, 566);
+  ctx.quadraticCurveTo(TREE_CENTER_X, 571, TREE_CENTER_X - 10.5, 566);
+  ctx.quadraticCurveTo(TREE_CENTER_X - 5.5, 340, TREE_CENTER_X - 1.4, 114);
+  ctx.closePath();
+  ctx.fill();
+
+  // Subtle silvery-ash moonlight highlight along left trunk edge so it reads against midnight sky
+  ctx.strokeStyle = 'rgba(138, 152, 178, 0.34)';
+  ctx.lineWidth = 1.15;
+  ctx.beginPath();
+  ctx.moveTo(TREE_CENTER_X - 1.3, 120);
+  ctx.quadraticCurveTo(TREE_CENTER_X - 5.1, 340, TREE_CENTER_X - 9.2, 560);
+  ctx.stroke();
+
+  // 2. Helper for drawing a gnarled bare charred branch with forked twigs & ashy moonlit rim
+  const drawBareLimb = (
+    x0: number,
+    y0: number,
+    cx: number,
+    cy: number,
+    x2: number,
+    y2: number,
+    baseWidth: number,
+    twigCount: number,
+    side: -1 | 1
+  ) => {
+    // Moonlight ash rim slightly above/offset so every bare twig stands out starkly against night sky
+    ctx.strokeStyle = 'rgba(142, 156, 180, 0.28)';
+    ctx.lineWidth = Math.max(1.0, baseWidth * 0.65);
+    ctx.beginPath();
+    ctx.moveTo(x0, y0 - 0.75);
+    ctx.quadraticCurveTo(cx, cy - 0.75, x2, y2 - 0.75);
+    ctx.stroke();
+
+    // Tapering dark charcoal core limb drawn in 4 smooth segments for organic thickness taper
+    const segs = 4;
+    for (let s = 0; s < segs; s++) {
+      const u0 = s / segs;
+      const u1 = (s + 1) / segs;
+      const inv0 = 1 - u0;
+      const inv1 = 1 - u1;
+      const sx0 = inv0 * inv0 * x0 + 2 * inv0 * u0 * cx + u0 * u0 * x2;
+      const sy0 = inv0 * inv0 * y0 + 2 * inv0 * u0 * cy + u0 * u0 * y2;
+      const sx1 = inv1 * inv1 * x0 + 2 * inv1 * u1 * cx + u1 * u1 * x2;
+      const sy1 = inv1 * inv1 * y0 + 2 * inv1 * u1 * cy + u1 * u1 * y2;
+
+      ctx.strokeStyle = s === segs - 1 ? '#231f24' : '#110f13';
+      ctx.lineWidth = Math.max(1.05, baseWidth * (1 - u0 * 0.72));
+      ctx.beginPath();
+      ctx.moveTo(sx0, sy0);
+      ctx.lineTo(sx1, sy1);
+      ctx.stroke();
+    }
+
+    // Bare forked charred side twigs (no needles!)
+    for (let k = 0; k < twigCount; k++) {
+      const u = 0.28 + (k / Math.max(1, twigCount)) * 0.56 + (rand() - 0.5) * 0.06;
+      const inv = 1 - u;
+      const bx = inv * inv * x0 + 2 * inv * u * cx + u * u * x2;
+      const by = inv * inv * y0 + 2 * inv * u * cy + u * u * y2;
+      const tx = 2 * inv * (cx - x0) + 2 * u * (x2 - cx);
+      const ty = 2 * inv * (cy - y0) + 2 * u * (y2 - cy);
+      const baseAngle = Math.atan2(ty, tx);
+
+      for (const dir of [-1, 1]) {
+        if (rand() < 0.22) continue;
+        const angle = baseAngle + dir * (0.42 + rand() * 0.34);
+        const len = (11 + rand() * 14) * (1 - u * 0.38);
+        const ex = bx + Math.cos(angle) * len;
+        const ey = by + Math.sin(angle) * len;
+        const mx = (bx + ex) * 0.5;
+        const my = (by + ey) * 0.5 + (dir > 0 ? 2 : -1.5);
+
+        ctx.strokeStyle = 'rgba(136, 150, 175, 0.22)';
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(bx, by - 0.5);
+        ctx.quadraticCurveTo(mx, my - 0.5, ex, ey - 0.5);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#171419';
+        ctx.lineWidth = Math.max(0.85, baseWidth * 0.36 * (1 - u * 0.35));
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.quadraticCurveTo(mx, my, ex, ey);
+        ctx.stroke();
+
+        // Delicate snapped-off tiny sub-fork at tip
+        if (rand() < 0.55) {
+          const subAngle = angle + side * (rand() < 0.5 ? 0.55 : -0.5);
+          const subLen = 5 + rand() * 5.5;
+          ctx.lineWidth = 0.72;
+          ctx.beginPath();
+          ctx.moveTo(mx, my);
+          ctx.lineTo(mx + Math.cos(subAngle) * subLen, my + Math.sin(subAngle) * subLen);
+          ctx.stroke();
+        }
+      }
+    }
+  };
+
+  // 3. Draw all major bare charred bough arms using exact OUTER_ARMS geometry (slightly shrunk & gnarled from burning)
+  for (let i = 0; i < OUTER_ARMS.length; i++) {
+    const arm = OUTER_ARMS[i];
+    const progress = (arm.yStart - 150) / 380;
+    const baseW = 2.0 + Math.max(0, Math.min(1, progress)) * 3.4;
+    const x0 = TREE_CENTER_X + arm.side * (2 + progress * 4);
+    const y0 = arm.yStart;
+    const x2 = TREE_CENTER_X + arm.side * (arm.reachX * (0.86 + rand() * 0.08));
+    const y2 = arm.yStart + arm.tipDy + 4 + (rand() - 0.5) * 6;
+    const cx = (x0 + x2) * 0.5;
+    const cy = Math.max(y0, y2) + arm.sag * 0.75;
+
+    drawBareLimb(x0, y0, cx, cy, x2, y2, baseW, arm.twigs + 1, arm.side);
+  }
+
+  // 4. A few shorter forward/angled charred twigs hugging the trunk for 3D skeletal fullness
+  for (let r = 0; r < 11; r++) {
+    const prog = r / 10;
+    const y0 = 174 + prog * 342;
+    const side: -1 | 1 = r % 2 === 0 ? -1 : 1;
+    const reach = (18 + prog * 48) * (0.7 + rand() * 0.35);
+    const x0 = TREE_CENTER_X + side * 2;
+    const x2 = x0 + side * reach;
+    const y2 = y0 + 10 + (rand() - 0.5) * 10;
+    drawBareLimb(x0, y0, (x0 + x2) * 0.5, y0 + 12, x2, y2, 1.8 + prog * 1.4, 2, side);
+  }
+
+  // 5. Bare crooked crown twigs at top leader
+  drawBareLimb(TREE_CENTER_X, 138, TREE_CENTER_X - 7, 132, TREE_CENTER_X - 14, 123, 1.5, 1, -1);
+  drawBareLimb(TREE_CENTER_X, 142, TREE_CENTER_X + 8, 135, TREE_CENTER_X + 15, 127, 1.5, 1, 1);
+
+  ctx.restore();
+  return canvas;
+}
+
+/**
+ * Draws the lazily cached charred bare-branch skeleton of the burned Christmas tree.
+ */
+export function drawCharredBareTree(ctx: CanvasRenderingContext2D): void {
+  if (!cachedCharredTree) {
+    cachedCharredTree = buildCharredTreeCanvas();
+  }
+  ctx.drawImage(cachedCharredTree, TREE_BOX_X, TREE_BOX_Y, TREE_BOX_W, TREE_BOX_H);
+}
+

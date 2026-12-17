@@ -1458,6 +1458,49 @@ class ChristmasSoundEngine {
     oscSub.connect(subGain);
     subGain.connect(engineFilter);
     engineFilter.connect(chugAmp);
+
+    // 1b. Parallel mid-range engine body & mechanical diesel chug (450–1600 Hz)
+    //     so the tractor sounds clearly audible on small smartphone speakers
+    //     while leaving the warm low-frequency rumble completely unchanged.
+    const oscMid = ctx.createOscillator();
+    oscMid.type = 'sawtooth';
+    oscMid.frequency.setValueAtTime(192, tStart);
+    oscMid.frequency.linearRampToValueAtTime(216, tStart + clampedDur * 0.45);
+    oscMid.frequency.linearRampToValueAtTime(186, tEnd);
+
+    const midBand = ctx.createBiquadFilter();
+    midBand.type = 'bandpass';
+    midBand.frequency.setValueAtTime(720, tStart);
+    midBand.frequency.linearRampToValueAtTime(840, tStart + clampedDur * 0.45);
+    midBand.frequency.linearRampToValueAtTime(690, tEnd);
+    midBand.Q.setValueAtTime(1.45, tStart);
+
+    const midToneGain = ctx.createGain();
+    midToneGain.gain.setValueAtTime(0.46, tStart);
+
+    oscMid.connect(midBand);
+    midBand.connect(midToneGain);
+    midToneGain.connect(chugAmp);
+
+    // Subtle rhythmic exhaust puff / piston rattle in the upper-mid range
+    const clatterSrc = ctx.createBufferSource();
+    clatterSrc.buffer = this.getNoiseBuffer(ctx);
+    clatterSrc.loop = true;
+
+    const clatterBand = ctx.createBiquadFilter();
+    clatterBand.type = 'bandpass';
+    clatterBand.frequency.setValueAtTime(980, tStart);
+    clatterBand.frequency.linearRampToValueAtTime(1120, tStart + clampedDur * 0.45);
+    clatterBand.frequency.linearRampToValueAtTime(940, tEnd);
+    clatterBand.Q.setValueAtTime(1.85, tStart);
+
+    const clatterGain = ctx.createGain();
+    clatterGain.gain.setValueAtTime(0.24, tStart);
+
+    clatterSrc.connect(clatterBand);
+    clatterBand.connect(clatterGain);
+    clatterGain.connect(chugAmp);
+
     chugAmp.connect(engineOut);
 
     if (typeof ctx.createStereoPanner === 'function') {
@@ -1472,9 +1515,13 @@ class ChristmasSoundEngine {
 
     oscMain.start(tStart);
     oscSub.start(tStart);
+    oscMid.start(tStart);
+    clatterSrc.start(tStart);
     chugLfo.start(tStart);
     oscMain.stop(tEnd + 0.05);
     oscSub.stop(tEnd + 0.05);
+    oscMid.stop(tEnd + 0.05);
+    clatterSrc.stop(tEnd + 0.05);
     chugLfo.stop(tEnd + 0.05);
 
     // 2. Cheerful playful elf tractor horn ("meep-meep!") as the elf enters from the right
@@ -1512,6 +1559,241 @@ class ChristmasSoundEngine {
       hOsc1.stop(ht0 + h.dur + 0.04);
       hOsc2.stop(ht0 + h.dur + 0.04);
     }
+  }
+
+  /** Crackling Christmas-tree fire whoosh & roaring flames (audible on both phone & desktop speakers) */
+  public playTreeFireIgnite(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    const now = ctx.currentTime;
+    const totalDur = 8.4;
+
+    // 1. Warm roaring flame body (low-mid bandpass noise)
+    const roarSrc = ctx.createBufferSource();
+    roarSrc.buffer = this.getNoiseBuffer(ctx);
+    roarSrc.loop = true;
+
+    const roarFilter = ctx.createBiquadFilter();
+    roarFilter.type = 'bandpass';
+    roarFilter.frequency.setValueAtTime(420, now);
+    roarFilter.frequency.linearRampToValueAtTime(680, now + 1.4);
+    roarFilter.frequency.linearRampToValueAtTime(520, now + 5.0);
+    roarFilter.frequency.exponentialRampToValueAtTime(280, now + totalDur);
+    roarFilter.Q.setValueAtTime(0.85, now);
+
+    const roarGain = ctx.createGain();
+    roarGain.gain.setValueAtTime(0.0001, now);
+    roarGain.gain.linearRampToValueAtTime(0.14, now + 0.55);
+    roarGain.gain.setValueAtTime(0.13, now + 4.8);
+    roarGain.gain.exponentialRampToValueAtTime(0.0001, now + totalDur);
+
+    roarSrc.connect(roarFilter);
+    roarFilter.connect(roarGain);
+    this.routeToStage(ctx, roarGain, 0, 0.35, totalDur + 0.15);
+    roarSrc.start(now);
+    roarSrc.stop(now + totalDur + 0.05);
+
+    // 2. Crisp mid-high pine-needle crackling pops (clearly audible on small mobile speakers)
+    const crackleCount = 26;
+    for (let i = 0; i < crackleCount; i++) {
+      const offset = 0.08 + (i / crackleCount) * 6.4 + Math.random() * 0.14;
+      const t0 = now + offset;
+      const popSrc = ctx.createBufferSource();
+      popSrc.buffer = this.getNoiseBuffer(ctx);
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1450 + Math.random() * 1900, t0);
+      bp.Q.setValueAtTime(2.8, t0);
+
+      const fade = offset > 4.8 ? Math.max(0.15, 1 - (offset - 4.8) / 3.4) : 1;
+      const peak = (0.042 + Math.random() * 0.048) * fade;
+      const dur = 0.035 + Math.random() * 0.045;
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(peak, t0 + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+      popSrc.connect(bp);
+      bp.connect(g);
+      this.routeToStage(ctx, g, (Math.random() - 0.5) * 0.55, 0.25, offset + dur + 0.1);
+      popSrc.start(t0);
+      popSrc.stop(t0 + dur + 0.02);
+    }
+  }
+
+  /** Authentic German fire-brigade Martinshorn ("Tatü-tata!") panning in from the right */
+  public playFireTruckSiren(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    const now = ctx.currentTime;
+    // DIN 14610 fourth interval: A4 (440 Hz) -> D5 (587.33 Hz)
+    const tones = [440, 587.33, 440, 587.33, 440, 587.33, 440, 587.33, 440, 587.33];
+    const stepDur = 0.46;
+
+    tones.forEach((freq, idx) => {
+      const t0 = now + idx * stepDur;
+      const dur = stepDur * 0.94;
+      const progress = idx / (tones.length - 1);
+      // Pan smoothly from far right (+0.68) to right-side stand (+0.26)
+      const pan = 0.68 - Math.min(1, progress * 1.8) * 0.42;
+      // Gentle approach swell then calm down as Santa finishes extinguishing
+      const envScale = idx < 2 ? 0.65 + idx * 0.18 : idx >= 8 ? 0.65 : 1.0;
+
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      osc1.type = 'sawtooth';
+      osc2.type = 'triangle';
+      osc1.frequency.setValueAtTime(freq, t0);
+      osc2.frequency.setValueAtTime(freq * 1.004, t0);
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(freq * 1.9, t0);
+      bp.Q.setValueAtTime(1.5, t0);
+
+      const g = ctx.createGain();
+      const peak = 0.072 * envScale;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(peak, t0 + 0.032);
+      g.gain.setValueAtTime(peak * 0.92, t0 + dur - 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+      osc1.connect(bp);
+      osc2.connect(bp);
+      bp.connect(g);
+      this.routeToStage(ctx, g, pan, 0.52, idx * stepDur + dur + 0.25);
+
+      osc1.start(t0);
+      osc2.start(t0);
+      osc1.stop(t0 + dur + 0.03);
+      osc2.stop(t0 + dur + 0.03);
+    });
+  }
+
+  /** Pressurized fire-hose water spray + hot extinguishing steam "Zisch!" */
+  public playFireHoseWater(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    const now = ctx.currentTime;
+    const dur = 4.25;
+
+    // 1. Steady pressurized water jet whoosh
+    const waterSrc = ctx.createBufferSource();
+    waterSrc.buffer = this.getNoiseBuffer(ctx);
+    waterSrc.loop = true;
+
+    const waterBand = ctx.createBiquadFilter();
+    waterBand.type = 'bandpass';
+    waterBand.frequency.setValueAtTime(1650, now);
+    waterBand.frequency.linearRampToValueAtTime(2250, now + dur * 0.45);
+    waterBand.frequency.linearRampToValueAtTime(1450, now + dur);
+    waterBand.Q.setValueAtTime(0.9, now);
+
+    const waterGain = ctx.createGain();
+    waterGain.gain.setValueAtTime(0.0001, now);
+    waterGain.gain.linearRampToValueAtTime(0.115, now + 0.25);
+    waterGain.gain.setValueAtTime(0.105, now + dur - 0.45);
+    waterGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    waterSrc.connect(waterBand);
+    waterBand.connect(waterGain);
+    this.routeToStage(ctx, waterGain, 0.14, 0.35, dur + 0.15);
+    waterSrc.start(now);
+    waterSrc.stop(now + dur + 0.06);
+
+    // 2. Bright hot-flame sizzling steam hiss
+    const steamSrc = ctx.createBufferSource();
+    steamSrc.buffer = this.getNoiseBuffer(ctx);
+    steamSrc.loop = true;
+
+    const steamHp = ctx.createBiquadFilter();
+    steamHp.type = 'highpass';
+    steamHp.frequency.setValueAtTime(3400, now);
+
+    const steamGain = ctx.createGain();
+    steamGain.gain.setValueAtTime(0.0001, now);
+    steamGain.gain.linearRampToValueAtTime(0.055, now + 0.45);
+    steamGain.gain.exponentialRampToValueAtTime(0.014, now + dur * 0.85);
+    steamGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    steamSrc.connect(steamHp);
+    steamHp.connect(steamGain);
+    this.routeToStage(ctx, steamGain, -0.05, 0.45, dur + 0.15);
+    steamSrc.start(now);
+    steamSrc.stop(now + dur + 0.06);
+  }
+
+  /** Soft intermittent hissing steam & cooling wisps rising from the charred tree over 10 seconds */
+  public playCharredSmokeSizzle(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    const now = ctx.currentTime;
+    const puffs = [0.1, 1.85, 3.9, 6.2, 8.1];
+    puffs.forEach((offset, idx) => {
+      const t0 = now + offset;
+      const dur = 1.15 + (idx % 2) * 0.35;
+      const src = ctx.createBufferSource();
+      src.buffer = this.getNoiseBuffer(ctx);
+      src.loop = true;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2950 - idx * 140, t0);
+      bp.Q.setValueAtTime(1.6, t0);
+
+      const peak = 0.028 * Math.pow(0.84, idx);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(peak, t0 + 0.22);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+      src.connect(bp);
+      bp.connect(g);
+      this.routeToStage(ctx, g, (idx % 2 === 0 ? -1 : 1) * 0.18, 0.45, offset + dur + 0.15);
+      src.start(t0);
+      src.stop(t0 + dur + 0.04);
+    });
+  }
+
+  /** Heavenly angel choir & shimmering golden wand glissando restoring the fresh green tree */
+  public playAngelTreeRestoreMagic(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    // Gentle ethereal choir entrance as the Christmas Angel glides into frame
+    const choirNotes = [523.25, 659.25, 783.99, 1046.5];
+    const pans = [-0.4, -0.14, 0.14, 0.4];
+    choirNotes.forEach((freq, i) => {
+      this.playAngelicChoirVoice(freq, {
+        startOffset: 0.15 + i * 0.06,
+        gainPeak: 0.062,
+        duration: 3.6,
+        pan: pans[i],
+      });
+    });
+
+    // Radiant ascending golden wand glissando synchronized with the tree restoration sweep (~1.7s in)
+    const wandHarp = [523.25, 587.33, 659.25, 783.99, 987.77, 1174.66, 1318.51, 1567.98, 2093.0];
+    wandHarp.forEach((freq, i) => {
+      this.playChristmasBell(freq, {
+        startOffset: 1.55 + i * 0.11,
+        gainPeak: 0.072 - i * 0.003,
+        duration: 2.5 - i * 0.1,
+        brightness: 1.16,
+        pan: -0.45 + (i / (wandHarp.length - 1)) * 0.9,
+        reverb: 1.65,
+        character: i >= 5 ? 'glass' : 'celesta',
+      });
+    });
+
+    this.playSleighShimmer(1.75, 0.032, 7);
+    this.playSleighShimmer(2.65, 0.028, 6);
   }
 
   private playSoftRustle(gainPeak: number, duration: number, centerFreq: number): void {
