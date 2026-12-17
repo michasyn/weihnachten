@@ -41,6 +41,19 @@ import {
   triggerSleighFlyby,
   tryCatchShootingStar,
 } from './christmasMagic';
+import {
+  createResetSequenceState,
+  drawBulldozerExhaust,
+  drawElfBulldozer,
+  drawFallingGarlandPieces,
+  drawShakeSnowPuffs,
+  getTreeShakeTransform,
+  isBulldozerResetActive,
+  ResetSequenceState,
+  stepResetSequence,
+  triggerBulldozerReset,
+  triggerTreeShakeOnly,
+} from './resetBulldozer';
 
 export { triggerAngelVeil, triggerMeteorShower, triggerSleighFlyby };
 
@@ -146,6 +159,7 @@ export interface RendererAmbientState {
   treeCompositeCache: TreeStageCompositeCache | null;
   particles: EffectParticle[];
   magic: MagicSceneState;
+  resetSequence: ResetSequenceState;
   warmth: number;
   /** Smoothly interpolated snowfall intensity (0 = gentle calm snow, 1 = dense festive flurry with breeze) */
   snowIntensity: number;
@@ -162,11 +176,50 @@ export function createAmbientState(): RendererAmbientState {
     treeCompositeCache: null,
     particles: [],
     magic: createMagicState(),
+    resetSequence: createResetSequenceState(),
     warmth: 0,
     snowIntensity: 0,
     parallax: { x: 0, y: 0, targetX: 0, targetY: 0 },
     lastFrameTime: performance.now(),
   };
+}
+
+export function isResetAnimationActive(ambient: RendererAmbientState): boolean {
+  return isBulldozerResetActive(ambient.resetSequence);
+}
+
+export function startEmptyTreeShake(ambient: RendererAmbientState, now: number): void {
+  triggerTreeShakeOnly(ambient.resetSequence, now);
+}
+
+export function startBulldozerResetAnimation(
+  ambient: RendererAmbientState,
+  scene: SceneState,
+  transform: StageTransform,
+  now: number
+): { hasBulldozer: boolean; driveDurationSec: number; delaySec: number } {
+  const stageRightEdge = (transform.width - transform.offsetX) / Math.max(0.2, transform.scale);
+  const stageLeftEdge = -transform.offsetX / Math.max(0.2, transform.scale);
+
+  // Extinguish lit candles with soft smoke wisps
+  for (const c of scene.candles) {
+    if (c.lit) {
+      spawnCandleSmoke(ambient, c.x, c.y, now);
+    }
+  }
+  if (scene.starLit) {
+    spawnSparkles(ambient, STAR_POS.x, STAR_POS.y, 10, now, '#fff1bd');
+  }
+
+  return triggerBulldozerReset(
+    ambient.resetSequence,
+    scene.ornaments,
+    scene.gifts,
+    scene.garlandStyle,
+    now,
+    stageRightEdge,
+    stageLeftEdge
+  );
 }
 
 export function spawnSparkles(
@@ -309,6 +362,7 @@ export function stepAmbient(
   ambient.lastFrameTime = now;
 
   stepMagicState(ambient.magic, scene, now, dt, started, reducedMotion);
+  stepResetSequence(ambient.resetSequence, now, dt);
 
   const targetWarmth = computeTargetWarmth(scene);
   const lerpRate = Math.min(1, dt * 3.8);
@@ -604,6 +658,16 @@ export function renderChristmasScene(
     drawTreetopStar(ctx, scene.starLit, scene.starChangedAt, now, t);
     drawAllGifts(ctx, scene.gifts, warmth, now, t, scene.greetingOpened);
   } else {
+    const treeShake = getTreeShakeTransform(ambient.resetSequence, now);
+    const resetSeq = ambient.resetSequence;
+
+    ctx.save();
+    if (treeShake.active) {
+      ctx.translate(TREE_CENTER_X + treeShake.offsetX, 560);
+      ctx.rotate(treeShake.rotation);
+      ctx.translate(-TREE_CENTER_X, -560);
+    }
+
     // Live cached composite: static tree, shadow, revealed ribbon/bead garlands, settled ornaments & settled gifts
     // render in ONE fast texture blit instead of re-vectorizing dozens of ornaments 33x/second!
     const liveSplit = updateAndDrawCachedTreeStage(ctx, scene, ambient, scale, warmth, now);
@@ -618,6 +682,14 @@ export function renderChristmasScene(
       drawOrnament(ctx, liveSplit.activeOrnaments[i], scene, warmth, now);
     }
 
+    // Ornaments still clinging briefly to the shaking tree right before popping off
+    for (let i = 0; i < resetSeq.fallingOrnaments.length; i++) {
+      const fo = resetSeq.fallingOrnaments[i];
+      if (now < fo.releaseAt) {
+        drawOrnament(ctx, fo.ornament, scene, warmth, now);
+      }
+    }
+
     // 13. 12 Fixed Candles + local golden light pools
     for (let i = 0; i < scene.candles.length; i++) {
       drawCandle(ctx, scene.candles[i], now, t);
@@ -626,10 +698,48 @@ export function renderChristmasScene(
     // 14. Treetop Star (pre-rendered metallic sprites + rotating starburst)
     drawTreetopStar(ctx, scene.starLit, scene.starChangedAt, now, t);
 
+    // 15b. Tree-anchored magic overlays (3-angel golden crown halo & wish shimmer wave)
+    drawTreeMagicOverlays(ctx, ambient.magic, now, t);
+    ctx.restore(); // end tree shake transform (ground gifts & bulldozer stay grounded in snow)
+
     // 15. Gifts layered around the special heirloom greeting gift
     for (let i = 0; i < liveSplit.activeBackGifts.length; i++) {
       drawUserGift(ctx, liveSplit.activeBackGifts[i], warmth, now);
     }
+
+    // Animated reset clearing layer (behind the heirloom golden greeting gift so it stays untouched!)
+    drawShakeSnowPuffs(ctx, resetSeq, now);
+    drawBulldozerExhaust(ctx, resetSeq, now);
+    drawFallingGarlandPieces(ctx, resetSeq, now);
+
+    // Fallen ornaments tumbling into the snow & getting scooped offscreen by the bulldozer
+    for (let i = 0; i < resetSeq.fallingOrnaments.length; i++) {
+      const fo = resetSeq.fallingOrnaments[i];
+      if (now < fo.releaseAt) continue;
+      const hangDrop = getOrnamentHangDrop(fo.ornament.kind);
+      ctx.save();
+      ctx.translate(fo.x, fo.y);
+      ctx.rotate(fo.rotation);
+      ctx.translate(-fo.ornament.x, -(fo.ornament.y + hangDrop * fo.ornament.scale));
+      drawOrnament(ctx, fo.ornament, scene, warmth, now);
+      ctx.restore();
+    }
+
+    // User-placed gifts being pushed smoothly out of frame by the bulldozer
+    for (let i = 0; i < resetSeq.pushedGifts.length; i++) {
+      const pg = resetSeq.pushedGifts[i];
+      ctx.save();
+      ctx.translate(pg.x, pg.y);
+      ctx.rotate(pg.rotation);
+      ctx.translate(-pg.gift.x, -pg.gift.y);
+      drawUserGift(ctx, pg.gift, warmth, now);
+      ctx.restore();
+    }
+
+    // Christmas Elf driving the orange bulldozer across the snow from right to left
+    drawElfBulldozer(ctx, resetSeq, now);
+
+    // Special heirloom golden greeting gift always stays safely preserved in the foreground
     drawSpecialGreetingGift(ctx, warmth, t, scene.greetingOpened);
     if (liveSplit.frontGiftsCanvas) {
       ctx.drawImage(
@@ -643,9 +753,6 @@ export function renderChristmasScene(
     for (let i = 0; i < liveSplit.activeFrontGifts.length; i++) {
       drawUserGift(ctx, liveSplit.activeFrontGifts[i], warmth, now);
     }
-
-    // 15b. Tree-anchored magic overlays (3-angel golden crown halo & wish shimmer wave)
-    drawTreeMagicOverlays(ctx, ambient.magic, now, t);
   }
 
   // 16. Sparkles & candle blow-out smoke

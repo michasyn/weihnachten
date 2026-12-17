@@ -8,7 +8,7 @@
  * 3. Automatic deactivation when prefers-reduced-motion is enabled.
  */
 
-interface DeviceOrientationEventWithPermission {
+interface SensorEventWithPermission {
   requestPermission?: () => Promise<'granted' | 'denied'>;
 }
 
@@ -38,23 +38,55 @@ function getScreenAngle(): number {
 
 export class ParallaxController {
   private readonly reducedMotion: boolean;
+  private onShakeCallback: (() => void) | null = null;
   private targetX = 0;
   private targetY = 0;
 
   private orientationBound = false;
+  private motionBound = false;
   private hasLiveSensorData = false;
+  private hasLiveMotionData = false;
   private hasBaseline = false;
   private baseX = 0;
   private baseY = 45;
 
+  // Vigorous shake detection state (mobile accelerometer + orientation velocity fallback + desktop mouse)
+  private lastShakeTriggeredAt = 0;
+  private gravityX = 0;
+  private gravityY = 0;
+  private gravityZ = 0;
+  private hasGravityInit = false;
+  private motionSpikeTimes: number[] = [];
+  private lastMotionSpikeAt = 0;
+
+  // Fallback orientation-rate shake tracker when devicemotion isn't exposed
+  private lastOrientTime = 0;
+  private lastOrientGamma = 0;
+  private lastOrientBeta = 0;
+  private lastOrientSign = 0;
+  private orientReversalTimes: number[] = [];
+
+  // Desktop vigorous mouse-shake tracker (rapid back-and-forth direction reversals)
+  private lastMouseX: number | null = null;
+  private lastMouseY: number | null = null;
+  private lastMouseTime = 0;
+  private mouseDirX = 0;
+  private mouseTravelX = 0;
+  private mouseReversalTimes: number[] = [];
+
   private started = false;
 
-  constructor(reducedMotion: boolean) {
+  constructor(reducedMotion: boolean, onShake?: () => void) {
     this.reducedMotion = reducedMotion;
+    this.onShakeCallback = onShake ?? null;
+  }
+
+  public setOnShake(cb: (() => void) | null): void {
+    this.onShakeCallback = cb;
   }
 
   public start(): void {
-    if (this.started || this.reducedMotion || typeof window === 'undefined') return;
+    if (this.started || typeof window === 'undefined') return;
     this.started = true;
 
     window.addEventListener('pointermove', this.handlePointerMove, { passive: true });
@@ -62,44 +94,75 @@ export class ParallaxController {
     document.addEventListener('mouseleave', this.handlePointerLeave, { passive: true });
     window.addEventListener('orientationchange', this.handleOrientationChange, { passive: true });
 
-    // Attach deviceorientation immediately on platforms that don't require iOS permission
-    const ctor = window.DeviceOrientationEvent as unknown as
-      | DeviceOrientationEventWithPermission
+    // Attach deviceorientation & devicemotion immediately on platforms that don't require iOS permission
+    const orientCtor = window.DeviceOrientationEvent as unknown as
+      | SensorEventWithPermission
       | undefined;
-    if (ctor && typeof ctor.requestPermission !== 'function') {
+    if (orientCtor && typeof orientCtor.requestPermission !== 'function') {
       this.attachOrientationListener();
+    }
+
+    const motionCtor = window.DeviceMotionEvent as unknown as
+      | SensorEventWithPermission
+      | undefined;
+    if (motionCtor && typeof motionCtor.requestPermission !== 'function') {
+      this.attachMotionListener();
     }
   }
 
   /**
-   * Must be called directly inside a user tap/click gesture (e.g. "Weihnachtsgruß öffnen")
-   * so iOS Safari allows the DeviceOrientation permission prompt.
+   * Must be called directly inside a user tap/click gesture (e.g. "Weihnachtsbaum-Simulator starten")
+   * so iOS Safari allows both DeviceOrientation and DeviceMotion permission prompts.
    */
   public requestMobileSensorPermission(): void {
-    if (this.reducedMotion || typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return;
 
-    const ctor = window.DeviceOrientationEvent as unknown as
-      | DeviceOrientationEventWithPermission
+    const orientCtor = window.DeviceOrientationEvent as unknown as
+      | SensorEventWithPermission
       | undefined;
-    if (!ctor) return;
-
-    if (typeof ctor.requestPermission === 'function') {
-      try {
-        ctor
-          .requestPermission()
-          .then((result) => {
-            if (result === 'granted') {
-              this.attachOrientationListener();
-            }
-          })
-          .catch(() => {
-            // Silently continue without tilt sensor if denied or unsupported
-          });
-      } catch {
-        // Guard against non-HTTPS or restricted iframe contexts
+    if (orientCtor) {
+      if (typeof orientCtor.requestPermission === 'function') {
+        try {
+          orientCtor
+            .requestPermission()
+            .then((result) => {
+              if (result === 'granted') {
+                this.attachOrientationListener();
+              }
+            })
+            .catch(() => {
+              // Silently continue without tilt sensor if denied or unsupported
+            });
+        } catch {
+          // Guard against non-HTTPS or restricted iframe contexts
+        }
+      } else {
+        this.attachOrientationListener();
       }
-    } else {
-      this.attachOrientationListener();
+    }
+
+    const motionCtor = window.DeviceMotionEvent as unknown as
+      | SensorEventWithPermission
+      | undefined;
+    if (motionCtor) {
+      if (typeof motionCtor.requestPermission === 'function') {
+        try {
+          motionCtor
+            .requestPermission()
+            .then((result) => {
+              if (result === 'granted') {
+                this.attachMotionListener();
+              }
+            })
+            .catch(() => {
+              // Silently continue without motion sensor
+            });
+        } catch {
+          // Guard against restricted contexts
+        }
+      } else {
+        this.attachMotionListener();
+      }
     }
   }
 
@@ -121,6 +184,10 @@ export class ParallaxController {
       window.removeEventListener('deviceorientation', this.handleDeviceOrientation);
       this.orientationBound = false;
     }
+    if (this.motionBound) {
+      window.removeEventListener('devicemotion', this.handleDeviceMotion);
+      this.motionBound = false;
+    }
   }
 
   private attachOrientationListener(): void {
@@ -129,13 +196,108 @@ export class ParallaxController {
     window.addEventListener('deviceorientation', this.handleDeviceOrientation, { passive: true });
   }
 
+  private attachMotionListener(): void {
+    if (this.motionBound || typeof window === 'undefined') return;
+    this.motionBound = true;
+    window.addEventListener('devicemotion', this.handleDeviceMotion, { passive: true });
+  }
+
+  private emitShakeIfReady(now: number): void {
+    // 3.8s cooldown prevents accidental double-triggers during one shake gesture
+    if (now - this.lastShakeTriggeredAt < 3800) return;
+    this.lastShakeTriggeredAt = now;
+    this.motionSpikeTimes = [];
+    this.orientReversalTimes = [];
+    this.mouseReversalTimes = [];
+    this.onShakeCallback?.();
+  }
+
   private handleOrientationChange = (): void => {
     this.hasBaseline = false;
+  };
+
+  private handleDeviceMotion = (e: DeviceMotionEvent): void => {
+    const acc = e.acceleration;
+    const accG = e.accelerationIncludingGravity;
+    let linX = 0;
+    let linY = 0;
+    let linZ = 0;
+
+    if (acc && acc.x !== null && acc.y !== null && acc.z !== null) {
+      linX = acc.x;
+      linY = acc.y;
+      linZ = acc.z;
+    } else if (accG && accG.x !== null && accG.y !== null && accG.z !== null) {
+      // High-pass filter out constant gravity vector
+      if (!this.hasGravityInit) {
+        this.gravityX = accG.x;
+        this.gravityY = accG.y;
+        this.gravityZ = accG.z;
+        this.hasGravityInit = true;
+        return;
+      }
+      const alpha = 0.8;
+      this.gravityX = alpha * this.gravityX + (1 - alpha) * accG.x;
+      this.gravityY = alpha * this.gravityY + (1 - alpha) * accG.y;
+      this.gravityZ = alpha * this.gravityZ + (1 - alpha) * accG.z;
+      linX = accG.x - this.gravityX;
+      linY = accG.y - this.gravityY;
+      linZ = accG.z - this.gravityZ;
+    } else {
+      return;
+    }
+
+    if (!Number.isFinite(linX) || !Number.isFinite(linY) || !Number.isFinite(linZ)) return;
+    const mag = Math.hypot(linX, linY, linZ);
+    if (mag > 0.15) {
+      this.hasLiveMotionData = true;
+    }
+
+    // Require genuinely vigorous shaking: 4 distinct high-G jolts (> 15 m/s²) within 950ms
+    const now = performance.now();
+    if (mag > 15.0 && now - this.lastMotionSpikeAt > 110) {
+      this.lastMotionSpikeAt = now;
+      this.motionSpikeTimes.push(now);
+      this.motionSpikeTimes = this.motionSpikeTimes.filter((t) => now - t <= 950);
+      if (this.motionSpikeTimes.length >= 4) {
+        this.emitShakeIfReady(now);
+      }
+    }
   };
 
   private handleDeviceOrientation = (e: DeviceOrientationEvent): void => {
     if (e.beta === null || e.gamma === null) return;
     if (!Number.isFinite(e.beta) || !Number.isFinite(e.gamma)) return;
+
+    const now = performance.now();
+
+    // Fallback vigorous tilt-shake detection ONLY if DeviceMotion accelerometer isn't delivering data
+    if (!this.hasLiveMotionData && this.lastOrientTime > 0) {
+      const dtMs = now - this.lastOrientTime;
+      if (dtMs >= 16 && dtMs <= 250) {
+        const dGamma = e.gamma - this.lastOrientGamma;
+        const dBeta = e.beta - this.lastOrientBeta;
+        const dominantDelta = Math.abs(dGamma) >= Math.abs(dBeta) ? dGamma : dBeta;
+        const degPerSec = (Math.abs(dominantDelta) / dtMs) * 1000;
+        const sign = dominantDelta > 0 ? 1 : -1;
+
+        if (degPerSec > 290 && Math.abs(dominantDelta) > 16) {
+          if (this.lastOrientSign !== 0 && sign !== this.lastOrientSign) {
+            this.orientReversalTimes.push(now);
+            this.orientReversalTimes = this.orientReversalTimes.filter((t) => now - t <= 850);
+            if (this.orientReversalTimes.length >= 4) {
+              this.emitShakeIfReady(now);
+            }
+          }
+          this.lastOrientSign = sign;
+        }
+      }
+    }
+    this.lastOrientTime = now;
+    this.lastOrientGamma = e.gamma;
+    this.lastOrientBeta = e.beta;
+
+    if (this.reducedMotion) return;
 
     // Ignore gimbal-lock flips when phone is held nearly upside-down
     if (Math.abs(e.beta) > 135) return;
@@ -183,9 +345,54 @@ export class ParallaxController {
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
-    // Once a smartphone tilt sensor is actively driving the scene, never let touch taps override it
+    // Once a smartphone tilt/motion sensor is actively driving the scene, never let touch taps override it
     if (this.hasLiveSensorData) return;
     if (e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
+
+    const now = performance.now();
+
+    // Desktop vigorous mouse-shake detection: 5 rapid wide horizontal reversals within 780ms
+    if (e.pointerType === 'mouse') {
+      if (this.lastMouseX !== null && this.lastMouseY !== null) {
+        const dtMs = now - this.lastMouseTime;
+        const dx = e.clientX - this.lastMouseX;
+        const dy = e.clientY - this.lastMouseY;
+
+        if (dtMs > 220) {
+          // Pause resets stroke accumulation so casual mouse moves never accumulate
+          this.mouseDirX = 0;
+          this.mouseTravelX = 0;
+        } else if (dtMs > 0) {
+          const speed = Math.hypot(dx, dy) / dtMs;
+          const stepSign = dx > 2 ? 1 : dx < -2 ? -1 : 0;
+
+          if (stepSign !== 0) {
+            if (this.mouseDirX === 0) {
+              this.mouseDirX = stepSign;
+              this.mouseTravelX = Math.abs(dx);
+            } else if (stepSign === this.mouseDirX) {
+              this.mouseTravelX += Math.abs(dx);
+            } else {
+              // Direction reversed — count only if previous sweep was wide & fast (vigorous shake)
+              if (this.mouseTravelX >= 52 && speed >= 0.85) {
+                this.mouseReversalTimes.push(now);
+                this.mouseReversalTimes = this.mouseReversalTimes.filter((t) => now - t <= 780);
+                if (this.mouseReversalTimes.length >= 5) {
+                  this.emitShakeIfReady(now);
+                }
+              }
+              this.mouseDirX = stepSign;
+              this.mouseTravelX = Math.abs(dx);
+            }
+          }
+        }
+      }
+      this.lastMouseX = e.clientX;
+      this.lastMouseY = e.clientY;
+      this.lastMouseTime = now;
+    }
+
+    if (this.reducedMotion) return;
 
     const w = window.innerWidth || 1;
     const h = window.innerHeight || 1;
@@ -197,6 +404,10 @@ export class ParallaxController {
   };
 
   private handlePointerLeave = (): void => {
+    this.lastMouseX = null;
+    this.lastMouseY = null;
+    this.mouseDirX = 0;
+    this.mouseTravelX = 0;
     if (this.hasLiveSensorData) return;
     this.targetX = 0;
     this.targetY = 0;

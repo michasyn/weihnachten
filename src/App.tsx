@@ -1,34 +1,29 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Camera,
-  Check,
-  Maximize,
-  Minimize,
-  Music,
-  Music2,
-  Music4,
-  RotateCcw,
-  Share2,
-  Trash2,
-} from 'lucide-react';
+import { Maximize, Minimize, Music, Music2, Music4 } from 'lucide-react';
 import { MusicPlaybackState, soundEngine } from './audio/soundEngine';
 import { BACKGROUND_MUSIC_TRACKS, getSenderNameFromUrl } from './greetingConfig';
+import { AppMenu } from './components/AppMenu';
 import { DecorationBar } from './components/DecorationBar';
 import { FestiveBanner } from './components/FestiveBanner';
 import { GreetingLetterModal } from './components/GreetingLetterModal';
+import { InstallHomeScreenModal } from './components/InstallHomeScreenModal';
 import { ShareGreetingModal } from './components/ShareGreetingModal';
 import { WelcomeOverlay } from './components/WelcomeOverlay';
+import { usePWAInstall } from './hooks/usePWAInstall';
 import {
   clientToStage,
   computeStageTransform,
   createAmbientState,
   exportSceneToPngBlob,
   getMoonScreenMetrics,
+  isResetAnimationActive,
   renderChristmasScene,
   RendererAmbientState,
   spawnCandleSmoke,
   spawnSparkles,
   StageTransform,
+  startBulldozerResetAnimation,
+  startEmptyTreeShake,
   stepAmbient,
   triggerAngelVeil,
   triggerMeteorShower,
@@ -94,6 +89,17 @@ function createInitialScene(): SceneState {
   };
 }
 
+function hasAnyResettableItems(s: SceneState): boolean {
+  return (
+    s.ornaments.length > 0 ||
+    s.gifts.length > 0 ||
+    s.garlandStyle > 0 ||
+    s.starLit ||
+    s.heavySnow ||
+    s.candles.some((c) => c.lit)
+  );
+}
+
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ambientRef = useRef<RendererAmbientState | null>(null);
@@ -107,7 +113,15 @@ export default function App() {
   const [senderName] = useState<string>(() => getSenderNameFromUrl());
   const [letterOpen, setLetterOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
-  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [installModalOpen, setInstallModalOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const {
+    isInstallable,
+    isInstalled,
+    isIOS,
+    isAndroid,
+    install: promptNativeInstall,
+  } = usePWAInstall();
   const [isExporting, setIsExporting] = useState(false);
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(() =>
     Boolean(getNativeFullscreenElement())
@@ -122,14 +136,23 @@ export default function App() {
   const [scene, setScene] = useState<SceneState>(createInitialScene);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
 
-  // Mirror latest scene & started state into refs for zero-overhead Canvas loop
+  // Mirror latest scene & UI state into refs for zero-overhead Canvas & shake callbacks
   const sceneRef = useRef<SceneState>(scene);
   sceneRef.current = scene;
   const startedRef = useRef<boolean>(started);
   startedRef.current = started;
+  const letterOpenRef = useRef<boolean>(letterOpen);
+  letterOpenRef.current = letterOpen;
+  const shareModalOpenRef = useRef<boolean>(shareModalOpen);
+  shareModalOpenRef.current = shareModalOpen;
+  const installModalOpenRef = useRef<boolean>(installModalOpen);
+  installModalOpenRef.current = installModalOpen;
+  const menuOpenRef = useRef<boolean>(menuOpen);
+  menuOpenRef.current = menuOpen;
   const immersiveFallbackRef = useRef<boolean>(immersiveFallback);
   immersiveFallbackRef.current = immersiveFallback;
   const resizeCanvasRef = useRef<(() => void) | null>(null);
+  const handleShakeRef = useRef<() => void>(() => {});
 
   // Track festive discovery secrets so each unfolds cleanly at the right moment
   const allLightsSecretRef = useRef(false);
@@ -255,7 +278,9 @@ export default function App() {
       window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    const parallaxController = new ParallaxController(prefersReducedMotion);
+    const parallaxController = new ParallaxController(prefersReducedMotion, () => {
+      handleShakeRef.current();
+    });
     parallaxController.start();
     parallaxRef.current = parallaxController;
 
@@ -482,8 +507,26 @@ export default function App() {
     });
   }, []);
 
-  const handleConfirmReset = useCallback(() => {
+  const handleAnimatedReset = useCallback(() => {
+    const ambient = ambientRef.current;
+    const current = sceneRef.current;
+    if (!ambient || !hasAnyResettableItems(current)) return;
+    if (isResetAnimationActive(ambient)) return;
+
     const now = performance.now();
+    const hadOrnamentsOrGarland = current.ornaments.length > 0 || current.garlandStyle > 0;
+    const { hasBulldozer, driveDurationSec, delaySec } = startBulldozerResetAnimation(
+      ambient,
+      current,
+      transformRef.current,
+      now
+    );
+
+    soundEngine.playTreeShake(hadOrnamentsOrGarland);
+    if (hasBulldozer) {
+      soundEngine.playBulldozerDrive(delaySec, driveDurationSec);
+    }
+
     setScene((prev) => ({
       ...prev,
       candles: prev.candles.map((c) => (c.lit ? { ...c, lit: false, changedAt: now } : c)),
@@ -499,21 +542,42 @@ export default function App() {
     allLightsSecretRef.current = false;
     angelChoirSecretRef.current = false;
     sleighSecretRef.current = false;
-    if (ambientRef.current) {
-      ambientRef.current.magic.auroraSurgeUntil = 0;
-    }
+    ambient.magic.auroraSurgeUntil = 0;
     if (bannerTimerRef.current !== null) {
       window.clearTimeout(bannerTimerRef.current);
       bannerTimerRef.current = null;
     }
     setFestiveBanner(null);
-    setResetConfirmOpen(false);
-    showToast('Weihnachtsbaum zurückgesetzt');
+    showToast(hasBulldozer ? 'Weihnachtsbaum wird abgeräumt' : 'Weihnachtsbaum zurückgesetzt');
   }, [showToast]);
+
+  const handleShakeGesture = useCallback(() => {
+    if (
+      !startedRef.current ||
+      letterOpenRef.current ||
+      shareModalOpenRef.current ||
+      installModalOpenRef.current ||
+      menuOpenRef.current
+    ) {
+      return;
+    }
+    const ambient = ambientRef.current;
+    if (!ambient || isResetAnimationActive(ambient)) return;
+
+    if (hasAnyResettableItems(sceneRef.current)) {
+      handleAnimatedReset();
+    } else {
+      // Empty tree: shake the spruce joyfully for 4 seconds without triggering a reset/bulldozer
+      startEmptyTreeShake(ambient, performance.now());
+      soundEngine.playTreeShake(false);
+    }
+  }, [handleAnimatedReset]);
+
+  handleShakeRef.current = handleShakeGesture;
 
   const handleCanvasPointerDown = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
-      if (!started || letterOpen || resetConfirmOpen || shareModalOpen) return;
+      if (!started || letterOpen || shareModalOpen || installModalOpen || menuOpen) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
 
@@ -797,8 +861,9 @@ export default function App() {
     [
       started,
       letterOpen,
-      resetConfirmOpen,
       shareModalOpen,
+      installModalOpen,
+      menuOpen,
       activeTool,
       baublePalette,
       natureVariant,
@@ -806,6 +871,21 @@ export default function App() {
       showFestiveBanner,
     ]
   );
+
+  const handleInstallHomeScreen = useCallback(async () => {
+    if (isInstallable) {
+      const outcome = await promptNativeInstall();
+      if (outcome === 'accepted') {
+        setInstallModalOpen(false);
+        showToast('Symbol wird auf dem Startbildschirm gespeichert');
+        return;
+      }
+      if (outcome === 'dismissed') {
+        return;
+      }
+    }
+    setInstallModalOpen(true);
+  }, [isInstallable, promptNativeInstall, showToast]);
 
   const handleShareOrSave = useCallback(async () => {
     if (isExporting || !ambientRef.current) return;
@@ -858,13 +938,7 @@ export default function App() {
     }
   }, [isExporting, showToast]);
 
-  const hasResettableState =
-    scene.ornaments.length > 0 ||
-    scene.gifts.length > 0 ||
-    scene.garlandStyle > 0 ||
-    scene.starLit ||
-    scene.heavySnow ||
-    scene.candles.some((c) => c.lit);
+  const hasResettableState = hasAnyResettableItems(scene);
 
   return (
     <main className="relative h-dvh w-full overflow-hidden bg-[#040a1a]">
@@ -876,66 +950,32 @@ export default function App() {
         className="block h-full w-full touch-none cursor-pointer"
       />
 
-      {/* Top-left floating action controls (Weiterleiten, Screenshot, Undo & Reset) */}
+      {/* Top-left Hamburger Menu (Share App, Share Photo, Undo, Clear Tree, Home Screen & App Info) */}
       {started && !immersiveFallback && (
-        <div className="pointer-events-none fixed top-0 left-0 z-30 flex items-center gap-1.5 min-[410px]:gap-2 p-2.5 min-[410px]:p-3 pt-[max(0.625rem,env(safe-area-inset-top))] min-[410px]:pt-[max(0.75rem,env(safe-area-inset-top))] pl-[max(0.625rem,env(safe-area-inset-left))] min-[410px]:pl-[max(0.75rem,env(safe-area-inset-left))]">
-          <button
-            type="button"
-            onClick={() => setShareModalOpen(true)}
-            aria-label="Weihnachtsgruß weiterleiten"
-            title="Weihnachtsgruß weiterleiten"
-            className="pointer-events-auto flex h-[38px] w-[38px] min-[410px]:h-11 min-[410px]:w-11 items-center justify-center rounded-full bg-[#0a172e]/90 border border-[#e7ca80]/30 text-[#f7ecd5] shadow-md transition-transform duration-150 hover:bg-[#13264a]/95 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
-          >
-            <Share2 className="h-[18px] w-[18px] min-[410px]:h-[19px] min-[410px]:w-[19px]" />
-          </button>
-
-          <button
-            type="button"
-            onClick={handleShareOrSave}
-            disabled={isExporting}
-            aria-label="Bild speichern oder teilen"
-            title="Bild speichern oder teilen"
-            className="pointer-events-auto flex h-[38px] w-[38px] min-[410px]:h-11 min-[410px]:w-11 items-center justify-center rounded-full bg-[#0a172e]/90 border border-[#e7ca80]/30 text-[#f7ecd5] shadow-md transition-transform duration-150 hover:bg-[#13264a]/95 active:scale-95 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
-          >
-            {isExporting ? (
-              <Check className="h-[18px] w-[18px] min-[410px]:h-5 min-[410px]:w-5 text-[#f2d27d]" />
-            ) : (
-              <Camera className="h-[18px] w-[18px] min-[410px]:h-5 min-[410px]:w-5" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={undoStack.length === 0}
-            aria-label="Rückgängig"
-            title="Rückgängig"
-            className="pointer-events-auto flex h-[38px] w-[38px] min-[410px]:h-11 min-[410px]:w-11 items-center justify-center rounded-full bg-[#0a172e]/90 border border-[#e7ca80]/30 text-[#f7ecd5] shadow-md transition-all duration-150 hover:bg-[#13264a]/95 active:scale-95 disabled:opacity-35 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
-          >
-            <RotateCcw className="h-[17px] w-[17px] min-[410px]:h-[19px] min-[410px]:w-[19px]" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setResetConfirmOpen(true)}
-            disabled={!hasResettableState}
-            aria-label="Alles zurücksetzen"
-            title="Alles zurücksetzen"
-            className="pointer-events-auto flex h-[38px] w-[38px] min-[410px]:h-11 min-[410px]:w-11 items-center justify-center rounded-full bg-[#0a172e]/90 border border-[#e7ca80]/30 text-[#f7ecd5] shadow-md transition-all duration-150 hover:bg-[#13264a]/95 active:scale-95 disabled:opacity-35 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
-          >
-            <Trash2 className="h-[17px] w-[17px] min-[410px]:h-[19px] min-[410px]:w-[19px]" />
-          </button>
-        </div>
+        <AppMenu
+          open={menuOpen}
+          onToggle={() => setMenuOpen((prev) => !prev)}
+          onClose={() => setMenuOpen(false)}
+          canUndo={undoStack.length > 0}
+          canReset={hasResettableState}
+          isExporting={isExporting}
+          showInstallOption={!isInstalled}
+          onShareApp={() => setShareModalOpen(true)}
+          onSharePhoto={handleShareOrSave}
+          onUndo={handleUndo}
+          onReset={handleAnimatedReset}
+          onInstallHomeScreen={handleInstallHomeScreen}
+        />
       )}
 
       {/* Top-right floating action controls (3 Music-Note Track Buttons & Fullscreen) */}
       {started && (
-        <div className="pointer-events-none fixed top-0 right-0 z-30 flex items-center gap-1.5 min-[410px]:gap-2 p-2.5 min-[410px]:p-3 pt-[max(0.625rem,env(safe-area-inset-top))] min-[410px]:pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.625rem,env(safe-area-inset-right))] min-[410px]:pr-[max(0.75rem,env(safe-area-inset-right))]">
+        <div className="pointer-events-none fixed top-0 right-0 z-30 flex items-center gap-2 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))]">
           {!immersiveFallback && (
             <div
               role="group"
               aria-label="Hintergrundmusik auswählen"
-              className="pointer-events-auto flex h-[38px] min-[410px]:h-11 items-center gap-0.5 rounded-full bg-[#0a172e]/90 border border-[#e7ca80]/30 p-[3px] shadow-md"
+              className="pointer-events-auto flex h-11 items-center gap-0.5 rounded-full bg-[#0a172e]/90 border border-[#e7ca80]/30 p-[3px] shadow-md"
             >
               {BACKGROUND_MUSIC_TRACKS.map((track, index) => {
                 const isActive = musicState.isPlaying && musicState.activeTrackIndex === index;
@@ -956,15 +996,15 @@ export default function App() {
                         ? `${track.label} pausieren`
                         : `${track.label} abspielen`
                     }
-                    className={`relative flex h-[32px] w-[32px] min-[410px]:h-[38px] min-[410px]:w-[38px] items-center justify-center rounded-full transition-all duration-200 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+                    className={`relative flex h-[38px] w-[38px] items-center justify-center rounded-full transition-all duration-200 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
                       isActive
                         ? 'bg-[#e7ca80]/26 text-[#fff3ca] ring-1 ring-[#f2d27d]/80 shadow-[0_0_12px_rgba(242,210,125,0.35)]'
                         : 'text-[#cfd9eb]/78 hover:bg-white/8 hover:text-[#f8f0df]'
                     }`}
                   >
-                    <NoteIcon className="h-[15px] w-[15px] min-[410px]:h-[17px] min-[410px]:w-[17px] -translate-x-[2px] -translate-y-[1px]" />
+                    <NoteIcon className="h-[17px] w-[17px] -translate-x-[2px] -translate-y-[1px]" />
                     <span
-                      className={`absolute right-[4px] bottom-[4px] min-[410px]:right-[6px] min-[410px]:bottom-[5px] text-[9px] min-[410px]:text-[9.5px] font-semibold leading-none tracking-tight ${
+                      className={`absolute right-[6px] bottom-[5px] text-[9.5px] font-semibold leading-none tracking-tight ${
                         isActive ? 'text-[#ffe8a3]' : 'text-[#cfd9eb]/80'
                       }`}
                     >
@@ -982,16 +1022,16 @@ export default function App() {
             aria-pressed={isFullscreen}
             aria-label={isFullscreen ? 'Vollbildmodus beenden' : 'Vollbildmodus aktivieren'}
             title={isFullscreen ? 'Vollbildmodus beenden' : 'Vollbildmodus aktivieren'}
-            className={`pointer-events-auto flex h-[38px] w-[38px] min-[410px]:h-11 min-[410px]:w-11 items-center justify-center rounded-full border shadow-md transition-all duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+            className={`pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full border shadow-md transition-all duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
               isFullscreen
                 ? 'bg-[#253147]/92 border-[#f2d27d]/65 text-[#fff3ca] shadow-[0_0_12px_rgba(242,210,125,0.3)] hover:bg-[#2f3e59]/95'
                 : 'bg-[#0a172e]/90 border-[#e7ca80]/30 text-[#f7ecd5] hover:bg-[#13264a]/95'
             }`}
           >
             {isFullscreen ? (
-              <Minimize className="h-[17px] w-[17px] min-[410px]:h-[19px] min-[410px]:w-[19px]" />
+              <Minimize className="h-[19px] w-[19px]" />
             ) : (
-              <Maximize className="h-[17px] w-[17px] min-[410px]:h-[19px] min-[410px]:w-[19px]" />
+              <Maximize className="h-[19px] w-[19px]" />
             )}
           </button>
         </div>
@@ -1018,7 +1058,7 @@ export default function App() {
           baublePalette={baublePalette}
           natureVariant={natureVariant}
           garlandStyle={scene.garlandStyle}
-          paused={letterOpen || resetConfirmOpen || shareModalOpen}
+          paused={letterOpen || shareModalOpen || installModalOpen || menuOpen}
           onSelectTool={setActiveTool}
           onSelectBaublePalette={setBaublePalette}
           onSelectNatureVariant={setNatureVariant}
@@ -1043,43 +1083,15 @@ export default function App() {
         onNotify={showToast}
       />
 
-      {/* Gentle inline Reset Confirmation Dialog */}
-      {resetConfirmOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-[#050c1b]/74"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="reset-dialog-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setResetConfirmOpen(false);
-          }}
-        >
-          <div className="animate-gentle-fade-up w-full max-w-[320px] rounded-2xl bg-[#0e1e3a]/97 border border-[#e7ca80]/30 p-6 text-center text-[#f7f1e3] shadow-2xl">
-            <h2 id="reset-dialog-title" className="font-storybook text-[1.55rem] font-semibold mb-2">
-              Alles zurücksetzen?
-            </h2>
-            <p className="text-[14px] text-[#cfd9eb]/85 mb-6 leading-relaxed">
-              Schmuck, Geschenke, Kerzen, der Stern und verstärkter Schneefall werden zurückgesetzt.
-            </p>
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setResetConfirmOpen(false)}
-                className="flex-1 min-h-[44px] rounded-xl border border-[#e7ca80]/25 bg-white/6 px-4 py-2 text-[14px] font-medium text-[#e6edf9] transition-colors hover:bg-white/12 cursor-pointer whitespace-nowrap"
-              >
-                Abbrechen
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmReset}
-                className="flex-1 min-h-[44px] rounded-xl bg-[#b82839] px-4 py-2 text-[14px] font-medium text-[#fff8f0] transition-colors hover:bg-[#cf3042] cursor-pointer whitespace-nowrap"
-              >
-                Zurücksetzen
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Add to Home Screen Guide / Install Modal */}
+      <InstallHomeScreenModal
+        open={installModalOpen}
+        isIOS={isIOS}
+        isAndroid={isAndroid}
+        isInstallable={isInstallable}
+        onNativeInstall={handleInstallHomeScreen}
+        onClose={() => setInstallModalOpen(false)}
+      />
     </main>
   );
 }

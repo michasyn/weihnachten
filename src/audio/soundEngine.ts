@@ -1235,6 +1235,170 @@ class ChristmasSoundEngine {
     windSrc.stop(now + 3.3);
   }
 
+  /**
+   * Evergreen pine-branch rustling pulses when shaking the tree,
+   * plus delicate twinkling glass-ornament chimes when decorations tumble down.
+   */
+  public playTreeShake(hasOrnaments: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    const now = ctx.currentTime;
+    // 5 rhythmic pine-branch swoosh bursts decaying naturally across the vigorous shake phase
+    const burstOffsets = [0, 0.22, 0.48, 0.78, 1.15];
+    burstOffsets.forEach((offset, idx) => {
+      const t0 = now + offset;
+      const src = ctx.createBufferSource();
+      src.buffer = this.getNoiseBuffer(ctx);
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1150 + (idx % 2) * 320, t0);
+      bp.frequency.exponentialRampToValueAtTime(640, t0 + 0.28);
+      bp.Q.setValueAtTime(0.95, t0);
+
+      const peak = 0.088 * Math.pow(0.76, idx);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(peak, t0 + 0.045);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.3);
+
+      src.connect(bp);
+      bp.connect(gain);
+      this.routeToStage(ctx, gain, idx % 2 === 0 ? -0.22 : 0.22, 0.35, offset + 0.36);
+
+      src.start(t0);
+      src.stop(t0 + 0.33);
+    });
+
+    if (hasOrnaments) {
+      // Playful descending glassy ornament clinks as decorations shake loose & land in the snow
+      const clinks = [1567.98, 1318.51, 1174.66, 987.77, 1046.5, 880.0];
+      clinks.forEach((freq, i) => {
+        this.playChristmasBell(freq * (0.97 + Math.random() * 0.06), {
+          startOffset: 0.14 + i * 0.12 + Math.random() * 0.04,
+          gainPeak: 0.044 - i * 0.003,
+          duration: 0.75,
+          brightness: 1.18,
+          pan: -0.45 + (i / (clinks.length - 1)) * 0.9,
+          reverb: 0.9,
+          character: 'glass',
+        });
+      });
+      this.playSleighShimmer(0.12, 0.026, 6);
+    }
+  }
+
+  /**
+   * Cute, warm cartoon tractor chug-chug engine panning right-to-left across the snow
+   * with a friendly two-tone elf "meep-meep!" horn on entry.
+   */
+  public playBulldozerDrive(delaySec: number, durationSec: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    const clampedDur = Math.max(1.8, Math.min(5.2, durationSec));
+    const tStart = ctx.currentTime + Math.max(0, delaySec);
+    const tEnd = tStart + clampedDur;
+
+    // 1. Friendly tractor "chug-chug" engine panning smoothly from right (+0.6) to left (-0.6)
+    const engineOut = ctx.createGain();
+    engineOut.gain.setValueAtTime(0.0001, tStart);
+    engineOut.gain.linearRampToValueAtTime(0.11, tStart + 0.35);
+    engineOut.gain.setValueAtTime(0.105, Math.max(tStart + 0.4, tEnd - 0.55));
+    engineOut.gain.exponentialRampToValueAtTime(0.0001, tEnd);
+
+    const engineFilter = ctx.createBiquadFilter();
+    engineFilter.type = 'lowpass';
+    engineFilter.frequency.setValueAtTime(340, tStart);
+    engineFilter.Q.setValueAtTime(2.1, tStart);
+
+    // Rhythmic chug-chug amplitude modulation (~9.5 Hz cute diesel/tractor putter)
+    const chugAmp = ctx.createGain();
+    chugAmp.gain.setValueAtTime(0.68, tStart);
+    const chugLfo = ctx.createOscillator();
+    const chugLfoDepth = ctx.createGain();
+    chugLfo.type = 'sine';
+    chugLfo.frequency.setValueAtTime(9.6, tStart);
+    chugLfoDepth.gain.setValueAtTime(0.32, tStart);
+    chugLfo.connect(chugLfoDepth);
+    chugLfoDepth.connect(chugAmp.gain);
+
+    const oscMain = ctx.createOscillator();
+    oscMain.type = 'sawtooth';
+    oscMain.frequency.setValueAtTime(64, tStart);
+    oscMain.frequency.linearRampToValueAtTime(72, tStart + clampedDur * 0.45);
+    oscMain.frequency.linearRampToValueAtTime(62, tEnd);
+
+    const oscSub = ctx.createOscillator();
+    oscSub.type = 'triangle';
+    oscSub.frequency.setValueAtTime(33, tStart);
+    oscSub.frequency.linearRampToValueAtTime(36, tStart + clampedDur * 0.45);
+    oscSub.frequency.linearRampToValueAtTime(31, tEnd);
+
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.65, tStart);
+
+    oscMain.connect(engineFilter);
+    oscSub.connect(subGain);
+    subGain.connect(engineFilter);
+    engineFilter.connect(chugAmp);
+    chugAmp.connect(engineOut);
+
+    if (typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(0.62, tStart);
+      panner.pan.linearRampToValueAtTime(-0.62, tEnd);
+      engineOut.connect(panner);
+      this.routeToStage(ctx, panner, 0, 0.18, delaySec + clampedDur + 0.2);
+    } else {
+      this.routeToStage(ctx, engineOut, 0, 0.18, delaySec + clampedDur + 0.2);
+    }
+
+    oscMain.start(tStart);
+    oscSub.start(tStart);
+    chugLfo.start(tStart);
+    oscMain.stop(tEnd + 0.05);
+    oscSub.stop(tEnd + 0.05);
+    chugLfo.stop(tEnd + 0.05);
+
+    // 2. Cheerful playful elf tractor horn ("meep-meep!") as the elf enters from the right
+    const hornNotes = [
+      { offset: 0.32, dur: 0.13, freq: 523.25 },
+      { offset: 0.52, dur: 0.17, freq: 659.25 },
+    ];
+    for (const h of hornNotes) {
+      const ht0 = tStart + h.offset;
+      const hOsc1 = ctx.createOscillator();
+      const hOsc2 = ctx.createOscillator();
+      hOsc1.type = 'triangle';
+      hOsc2.type = 'sawtooth';
+      hOsc1.frequency.setValueAtTime(h.freq, ht0);
+      hOsc2.frequency.setValueAtTime(h.freq * 1.005, ht0);
+
+      const hFilter = ctx.createBiquadFilter();
+      hFilter.type = 'bandpass';
+      hFilter.frequency.setValueAtTime(h.freq * 2.1, ht0);
+      hFilter.Q.setValueAtTime(1.6, ht0);
+
+      const hGain = ctx.createGain();
+      hGain.gain.setValueAtTime(0.0001, ht0);
+      hGain.gain.linearRampToValueAtTime(0.085, ht0 + 0.018);
+      hGain.gain.setValueAtTime(0.075, ht0 + h.dur - 0.03);
+      hGain.gain.exponentialRampToValueAtTime(0.0001, ht0 + h.dur);
+
+      hOsc1.connect(hFilter);
+      hOsc2.connect(hFilter);
+      hFilter.connect(hGain);
+      this.routeToStage(ctx, hGain, 0.42, 0.45, delaySec + h.offset + h.dur + 0.2);
+
+      hOsc1.start(ht0);
+      hOsc2.start(ht0);
+      hOsc1.stop(ht0 + h.dur + 0.04);
+      hOsc2.stop(ht0 + h.dur + 0.04);
+    }
+  }
+
   private playSoftRustle(gainPeak: number, duration: number, centerFreq: number): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.dryBus || !this.reverbSend) return;
