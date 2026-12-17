@@ -45,10 +45,14 @@ class ChristmasSoundEngine {
   private noiseBuffer: AudioBuffer | null = null;
   private santaHoHoHoBuffer: AudioBuffer | null = null;
   private santaHoHoHoLoading: Promise<AudioBuffer | null> | null = null;
+  private santaLaughBuffer: AudioBuffer | null = null;
+  private santaLaughLoading: Promise<AudioBuffer | null> | null = null;
   private activeSantaSource: AudioBufferSourceNode | null = null;
   private activeSantaAudioEl: HTMLAudioElement | null = null;
   private readonly santaHoHoHoSrc =
     './assets/aistudio/freesound_community-hohoho-36506_474a2bcc.mp3';
+  private readonly santaLaughSrc =
+    './assets/aistudio/koiroylers-man-laughing-355974_4c15d3bc.mp3';
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -322,6 +326,7 @@ class ChristmasSoundEngine {
     this.ensureContext();
     this.playWelcomeChord();
     void this.preloadSantaHoHoHo();
+    void this.preloadSantaLaugh();
 
     if (this.isMusicPlaying) return;
     this.startTrackAtIndex(this.activeTrackIndex, 2200);
@@ -358,11 +363,38 @@ class ChristmasSoundEngine {
     return this.santaHoHoHoLoading;
   }
 
-  /** Plays the uploaded sleigh-bells + "Ho ho ho!" Santa greeting sound */
-  public playSantaHoHoHo(): void {
+  /** Preloads & decodes Santa's hearty laugh MP3 into Web Audio memory for instant tap response */
+  private preloadSantaLaugh(): Promise<AudioBuffer | null> {
+    if (this.santaLaughBuffer) {
+      return Promise.resolve(this.santaLaughBuffer);
+    }
+    if (this.santaLaughLoading) {
+      return this.santaLaughLoading;
+    }
     const ctx = this.ensureContext();
+    if (!ctx || typeof fetch !== 'function') {
+      return Promise.resolve(null);
+    }
 
-    // Stop any previous overlapping Santa clip cleanly
+    this.santaLaughLoading = fetch(this.santaLaughSrc)
+      .then((res) => {
+        if (!res.ok) throw new Error('Failed to load Santa laugh audio');
+        return res.arrayBuffer();
+      })
+      .then((arrayBuf) => ctx.decodeAudioData(arrayBuf.slice(0)))
+      .then((decoded) => {
+        this.santaLaughBuffer = decoded;
+        return decoded;
+      })
+      .catch(() => {
+        this.santaLaughLoading = null;
+        return null;
+      });
+
+    return this.santaLaughLoading;
+  }
+
+  private stopActiveSantaVoice(): void {
     if (this.activeSantaSource) {
       try {
         this.activeSantaSource.stop();
@@ -379,50 +411,82 @@ class ChristmasSoundEngine {
         // Ignore reset errors
       }
     }
+  }
 
-    const playDecodedBuffer = (audioCtx: AudioContext, buffer: AudioBuffer) => {
-      const src = audioCtx.createBufferSource();
-      src.buffer = buffer;
+  private playSantaBuffer(audioCtx: AudioContext, buffer: AudioBuffer, gainValue = 0.68): void {
+    const src = audioCtx.createBufferSource();
+    src.buffer = buffer;
 
-      const gain = audioCtx.createGain();
-      gain.gain.setValueAtTime(0.68, audioCtx.currentTime);
+    const gain = audioCtx.createGain();
+    gain.gain.setValueAtTime(gainValue, audioCtx.currentTime);
 
-      src.connect(gain);
-      this.routeToStage(audioCtx, gain, -0.22, 0.2, buffer.duration + 0.15);
+    src.connect(gain);
+    this.routeToStage(audioCtx, gain, -0.22, 0.2, buffer.duration + 0.15);
 
-      this.activeSantaSource = src;
-      src.onended = () => {
-        if (this.activeSantaSource === src) {
-          this.activeSantaSource = null;
-        }
-      };
-      src.start(audioCtx.currentTime);
+    this.activeSantaSource = src;
+    src.onended = () => {
+      if (this.activeSantaSource === src) {
+        this.activeSantaSource = null;
+      }
     };
+    src.start(audioCtx.currentTime);
+  }
+
+  /** Plays the uploaded sleigh-bells + "Ho ho ho!" Santa greeting sound */
+  public playSantaHoHoHo(): void {
+    const ctx = this.ensureContext();
+    this.stopActiveSantaVoice();
 
     if (ctx && this.santaHoHoHoBuffer) {
-      playDecodedBuffer(ctx, this.santaHoHoHoBuffer);
+      this.playSantaBuffer(ctx, this.santaHoHoHoBuffer, 0.68);
       return;
     }
 
     if (ctx) {
       void this.preloadSantaHoHoHo().then((decoded) => {
         if (decoded && this.ctx) {
-          playDecodedBuffer(this.ctx, decoded);
+          this.stopActiveSantaVoice();
+          this.playSantaBuffer(this.ctx, decoded, 0.68);
         } else {
-          this.playSantaHoHoHoFallback();
+          this.playSantaAudioFallback(this.santaHoHoHoSrc);
         }
       });
       return;
     }
 
-    this.playSantaHoHoHoFallback();
+    this.playSantaAudioFallback(this.santaHoHoHoSrc);
   }
 
-  private playSantaHoHoHoFallback(): void {
+  /** Plays the uploaded hearty Santa laugh when the user taps the waving Santa */
+  public playSantaLaugh(): void {
+    const ctx = this.ensureContext();
+    this.stopActiveSantaVoice();
+
+    if (ctx && this.santaLaughBuffer) {
+      this.playSantaBuffer(ctx, this.santaLaughBuffer, 0.72);
+      return;
+    }
+
+    if (ctx) {
+      void this.preloadSantaLaugh().then((decoded) => {
+        if (decoded && this.ctx) {
+          this.stopActiveSantaVoice();
+          this.playSantaBuffer(this.ctx, decoded, 0.72);
+        } else {
+          this.playSantaAudioFallback(this.santaLaughSrc);
+        }
+      });
+      return;
+    }
+
+    this.playSantaAudioFallback(this.santaLaughSrc);
+  }
+
+  private playSantaAudioFallback(src: string): void {
     if (typeof window === 'undefined') return;
     try {
-      const audio = this.activeSantaAudioEl ?? new Audio(this.santaHoHoHoSrc);
-      audio.src = this.santaHoHoHoSrc;
+      const audio = this.activeSantaAudioEl ?? new Audio(src);
+      audio.src = src;
       audio.volume = 0.72;
       audio.currentTime = 0;
       this.activeSantaAudioEl = audio;

@@ -2,6 +2,7 @@ import { StageTransform } from './christmasRenderer';
 
 export interface SantaVisitState {
   active: boolean;
+  voiceMode: 'hohoho' | 'laugh';
   startedAt: number;
   /** Time when the latest laugh / Ho-ho-ho cycle began (resets on tap) */
   laughStartedAt: number;
@@ -24,13 +25,14 @@ export interface SantaVisitState {
 const ENTER_DURATION_MS = 820;
 const STAY_DURATION_MS = 3850;
 const EXIT_DURATION_MS = 760;
-const TAP_EXTEND_MS = 3900;
-const TAP_COOLDOWN_MS = 1500;
+const TAP_EXTEND_MS = 5300;
+const TAP_COOLDOWN_MS = 1800;
 const HOP_DURATION_MS = 560;
 
 export function createSantaVisitState(): SantaVisitState {
   return {
     active: false,
+    voiceMode: 'hohoho',
     startedAt: 0,
     laughStartedAt: 0,
     exitAt: 0,
@@ -57,6 +59,7 @@ export function scheduleNextAutoSantaVisit(
 export function triggerSantaVisit(state: SantaVisitState, now: number): boolean {
   if (state.active) return false;
   state.active = true;
+  state.voiceMode = 'hohoho';
   state.startedAt = now;
   state.laughStartedAt = now;
   state.exitAt = now + ENTER_DURATION_MS + STAY_DURATION_MS;
@@ -114,6 +117,7 @@ export function tryTapSantaVisit(
   state.hopAt = now;
   if (canRetrigger) {
     state.lastTappedAt = now;
+    state.voiceMode = 'laugh';
     state.laughStartedAt = now;
     state.exitAt = Math.max(state.exitAt, now + TAP_EXTEND_MS);
     scheduleNextAutoSantaVisit(state, state.exitAt + EXIT_DURATION_MS);
@@ -137,11 +141,29 @@ function easeInCubic(t: number): number {
 }
 
 /**
- * Computes mouth openness (0..1) synchronized to the uploaded MP3:
- * 0.0–1.25s: sleigh bells jingling (happy smile)
- * 1.25–3.35s: 4 bouncy "Ho! Ho! Ho! Ho!" laughs
+ * Computes mouth openness & belly bounce synchronized to either:
+ * - 'hohoho': 0.0–1.2s sleigh bells, then 4 jolly "Ho! Ho! Ho! Ho!" beats
+ * - 'laugh': lively 5-second hearty belly-laugh bursts when tapped
  */
-function computeLaughPulse(elapsedSec: number): { mouthOpen: number; bellyBounce: number; speaking: boolean } {
+function computeLaughPulse(
+  elapsedSec: number,
+  voiceMode: 'hohoho' | 'laugh'
+): { mouthOpen: number; bellyBounce: number; speaking: boolean } {
+  if (voiceMode === 'laugh') {
+    if (elapsedSec > 5.05) {
+      return { mouthOpen: 0.14, bellyBounce: 0, speaking: false };
+    }
+    const envelope = elapsedSec < 0.15 ? elapsedSec / 0.15 : elapsedSec > 4.4 ? Math.max(0, (5.05 - elapsedSec) / 0.65) : 1;
+    // Rapid energetic hearty chuckle pulses (~4.8 Hz)
+    const chuckle = 0.5 + 0.5 * Math.sin(elapsedSec * Math.PI * 9.4);
+    const wave = 0.45 + 0.55 * Math.pow(chuckle, 0.75);
+    return {
+      mouthOpen: Math.min(1, 0.22 + wave * 0.78 * envelope),
+      bellyBounce: Math.min(1, wave * envelope * 1.15),
+      speaking: elapsedSec <= 4.95,
+    };
+  }
+
   if (elapsedSec < 1.18 || elapsedSec > 3.55) {
     return { mouthOpen: 0.12, bellyBounce: 0, speaking: false };
   }
@@ -227,7 +249,7 @@ export function drawWavingSanta(
 
   const laughSec = Math.max(0, (now - state.laughStartedAt) / 1000);
   const t = now * 0.001;
-  const { mouthOpen, bellyBounce, speaking } = computeLaughPulse(laughSec);
+  const { mouthOpen, bellyBounce, speaking } = computeLaughPulse(laughSec, state.voiceMode);
 
   // Subtle idle breathing + merry belly chuckle bob
   const idleBob = Math.sin(t * 4.4) * 2.2 * santaScale;
@@ -524,10 +546,12 @@ export function drawWavingSanta(
   ctx.restore(); // end head
   ctx.restore(); // end Santa body rotation
 
-  // --- 10. FESTIVE "HO HO HO!" SPEECH BUBBLE ---
-  const bubbleAppear = Math.max(0, Math.min(1, (laughSec - 1.05) / 0.24));
+  // --- 10. FESTIVE "HO HO HO!" / "HA HA HA!" SPEECH BUBBLE ---
+  const bubbleDelaySec = state.voiceMode === 'laugh' ? 0.05 : 1.05;
+  const bubbleAppear = Math.max(0, Math.min(1, (laughSec - bubbleDelaySec) / 0.24));
   const bubbleFadeOut = exitElapsed > 0 ? Math.max(0, 1 - exitElapsed / 240) : 1;
   const bubbleAlpha = bubbleAppear * bubbleFadeOut * Math.max(0, Math.min(1, slideProgress));
+  const bubbleText = state.voiceMode === 'laugh' ? 'Ha ha ha!' : 'Ho ho ho!';
 
   if (bubbleAlpha > 0.02) {
     const popScale = (0.78 + 0.22 * easeOutBack(bubbleAppear)) * (1 + bellyBounce * 0.06);
@@ -575,7 +599,7 @@ export function drawWavingSanta(
     ctx.font = '700 17px "Cormorant Garamond", Georgia, serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('Ho ho ho!', 0, -2.5);
+    ctx.fillText(bubbleText, 0, -2.5);
 
     ctx.restore();
   }

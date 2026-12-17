@@ -763,7 +763,7 @@ export default function App() {
           spawnSparkles(ambientRef.current, santaStagePos.x, santaStagePos.y - 12, 18, now, '#ffe892');
 
           if (santaTap.retriggeredLaugh) {
-            soundEngine.playSantaHoHoHo();
+            soundEngine.playSantaLaugh();
 
             // Gift a festive bonus present into the snow under the tree (up to 12 gifts)
             if (currentScene.gifts.length < 12) {
