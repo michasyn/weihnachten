@@ -43,6 +43,12 @@ class ChristmasSoundEngine {
   private angelChoirStep = 0;
   private listeners = new Set<MusicStateListener>();
   private noiseBuffer: AudioBuffer | null = null;
+  private santaHoHoHoBuffer: AudioBuffer | null = null;
+  private santaHoHoHoLoading: Promise<AudioBuffer | null> | null = null;
+  private activeSantaSource: AudioBufferSourceNode | null = null;
+  private activeSantaAudioEl: HTMLAudioElement | null = null;
+  private readonly santaHoHoHoSrc =
+    './assets/aistudio/freesound_community-hohoho-36506_474a2bcc.mp3';
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -315,9 +321,118 @@ class ChristmasSoundEngine {
   public unlockAndStartMusic(): void {
     this.ensureContext();
     this.playWelcomeChord();
+    void this.preloadSantaHoHoHo();
 
     if (this.isMusicPlaying) return;
     this.startTrackAtIndex(this.activeTrackIndex, 2200);
+  }
+
+  /** Preloads & decodes Santa's "Ho ho ho" MP3 into Web Audio memory for zero-lag iOS-safe playback */
+  private preloadSantaHoHoHo(): Promise<AudioBuffer | null> {
+    if (this.santaHoHoHoBuffer) {
+      return Promise.resolve(this.santaHoHoHoBuffer);
+    }
+    if (this.santaHoHoHoLoading) {
+      return this.santaHoHoHoLoading;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx || typeof fetch !== 'function') {
+      return Promise.resolve(null);
+    }
+
+    this.santaHoHoHoLoading = fetch(this.santaHoHoHoSrc)
+      .then((res) => {
+        if (!res.ok) throw new Error('Failed to load Santa audio');
+        return res.arrayBuffer();
+      })
+      .then((arrayBuf) => ctx.decodeAudioData(arrayBuf.slice(0)))
+      .then((decoded) => {
+        this.santaHoHoHoBuffer = decoded;
+        return decoded;
+      })
+      .catch(() => {
+        this.santaHoHoHoLoading = null;
+        return null;
+      });
+
+    return this.santaHoHoHoLoading;
+  }
+
+  /** Plays the uploaded sleigh-bells + "Ho ho ho!" Santa greeting sound */
+  public playSantaHoHoHo(): void {
+    const ctx = this.ensureContext();
+
+    // Stop any previous overlapping Santa clip cleanly
+    if (this.activeSantaSource) {
+      try {
+        this.activeSantaSource.stop();
+      } catch {
+        // Already stopped
+      }
+      this.activeSantaSource = null;
+    }
+    if (this.activeSantaAudioEl) {
+      try {
+        this.activeSantaAudioEl.pause();
+        this.activeSantaAudioEl.currentTime = 0;
+      } catch {
+        // Ignore reset errors
+      }
+    }
+
+    const playDecodedBuffer = (audioCtx: AudioContext, buffer: AudioBuffer) => {
+      const src = audioCtx.createBufferSource();
+      src.buffer = buffer;
+
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(0.68, audioCtx.currentTime);
+
+      src.connect(gain);
+      this.routeToStage(audioCtx, gain, -0.22, 0.2, buffer.duration + 0.15);
+
+      this.activeSantaSource = src;
+      src.onended = () => {
+        if (this.activeSantaSource === src) {
+          this.activeSantaSource = null;
+        }
+      };
+      src.start(audioCtx.currentTime);
+    };
+
+    if (ctx && this.santaHoHoHoBuffer) {
+      playDecodedBuffer(ctx, this.santaHoHoHoBuffer);
+      return;
+    }
+
+    if (ctx) {
+      void this.preloadSantaHoHoHo().then((decoded) => {
+        if (decoded && this.ctx) {
+          playDecodedBuffer(this.ctx, decoded);
+        } else {
+          this.playSantaHoHoHoFallback();
+        }
+      });
+      return;
+    }
+
+    this.playSantaHoHoHoFallback();
+  }
+
+  private playSantaHoHoHoFallback(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const audio = this.activeSantaAudioEl ?? new Audio(this.santaHoHoHoSrc);
+      audio.src = this.santaHoHoHoSrc;
+      audio.volume = 0.72;
+      audio.currentTime = 0;
+      this.activeSantaAudioEl = audio;
+      const p = audio.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {});
+      }
+    } catch {
+      // Ignore playback restriction errors
+    }
   }
 
   /**

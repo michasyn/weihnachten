@@ -14,11 +14,14 @@ import {
   clientToStage,
   computeStageTransform,
   createAmbientState,
+  dismissWavingSanta,
   exportSceneToPngBlob,
   getMoonScreenMetrics,
   isResetAnimationActive,
+  isWavingSantaActive,
   renderChristmasScene,
   RendererAmbientState,
+  scheduleAutoSantaVisit,
   spawnCandleSmoke,
   spawnSparkles,
   StageTransform,
@@ -28,7 +31,9 @@ import {
   triggerAngelVeil,
   triggerMeteorShower,
   triggerSleighFlyby,
+  triggerWavingSanta,
   tryCatchShootingStarAtPoint,
+  tryTapWavingSanta,
 } from './scene/christmasRenderer';
 import { ParallaxController } from './scene/parallaxController';
 import { resolveTreeDecorationPoint } from './scene/realisticTreeCache';
@@ -151,6 +156,7 @@ export default function App() {
   menuOpenRef.current = menuOpen;
   const immersiveFallbackRef = useRef<boolean>(immersiveFallback);
   immersiveFallbackRef.current = immersiveFallback;
+  const bottomReserveRef = useRef<number>(84);
   const resizeCanvasRef = useRef<(() => void) | null>(null);
   const handleShakeRef = useRef<() => void>(() => {});
 
@@ -158,6 +164,7 @@ export default function App() {
   const allLightsSecretRef = useRef(false);
   const angelChoirSecretRef = useRef(false);
   const sleighSecretRef = useRef(false);
+  const santaGiftMilestoneRef = useRef(false);
   const wishIndexRef = useRef(0);
 
   const toastTimerRef = useRef<number | null>(null);
@@ -186,6 +193,8 @@ export default function App() {
     }, 4000);
   }, []);
 
+  const santaDelayTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
     const unsubscribeMusic = soundEngine.subscribeMusicState(setMusicState);
     return () => {
@@ -195,6 +204,9 @@ export default function App() {
       }
       if (bannerTimerRef.current !== null) {
         window.clearTimeout(bannerTimerRef.current);
+      }
+      if (santaDelayTimerRef.current !== null) {
+        window.clearTimeout(santaDelayTimerRef.current);
       }
     };
   }, []);
@@ -248,11 +260,35 @@ export default function App() {
       scene.garlandStyle > 0 &&
       scene.gifts.length > 0;
 
+    let sleighTriggeredNow = false;
     if (isFullyDecorated && !sleighSecretRef.current) {
       sleighSecretRef.current = true;
+      sleighTriggeredNow = true;
       triggerSleighFlyby(ambientRef.current.magic, now);
       soundEngine.playSleighFlyby();
       showFestiveBanner('Schau zum Mond – der Weihnachtsschlitten fliegt vorbei!');
+    }
+
+    // 4. Third gift placed under the tree -> Waving Santa peeks in from bottom-left with "Ho ho ho!"
+    if (scene.gifts.length >= 3 && !santaGiftMilestoneRef.current) {
+      santaGiftMilestoneRef.current = true;
+      const launchSanta = () => {
+        if (!ambientRef.current || isResetAnimationActive(ambientRef.current)) return;
+        if (triggerWavingSanta(ambientRef.current, performance.now())) {
+          soundEngine.playSantaHoHoHo();
+        }
+      };
+      if (sleighTriggeredNow) {
+        if (santaDelayTimerRef.current !== null) {
+          window.clearTimeout(santaDelayTimerRef.current);
+        }
+        santaDelayTimerRef.current = window.setTimeout(() => {
+          santaDelayTimerRef.current = null;
+          launchSanta();
+        }, 3600);
+      } else {
+        launchSanta();
+      }
     }
 
     return () => {
@@ -261,6 +297,37 @@ export default function App() {
       }
     };
   }, [scene, started, showFestiveBanner]);
+
+  // Occasional surprise visits from Waving Santa while decorating (never during modals or reset)
+  useEffect(() => {
+    if (!started) return;
+    const intervalId = window.setInterval(() => {
+      if (
+        document.hidden ||
+        letterOpenRef.current ||
+        shareModalOpenRef.current ||
+        installModalOpenRef.current ||
+        menuOpenRef.current
+      ) {
+        return;
+      }
+      const ambient = ambientRef.current;
+      if (!ambient || isResetAnimationActive(ambient) || isWavingSantaActive(ambient)) return;
+
+      const now = performance.now();
+      if (ambient.santaVisit.nextAutoVisitAt === 0) {
+        scheduleAutoSantaVisit(ambient, now, true);
+        return;
+      }
+      if (now >= ambient.santaVisit.nextAutoVisitAt) {
+        if (triggerWavingSanta(ambient, now)) {
+          soundEngine.playSantaHoHoHo();
+        }
+      }
+    }, 1500);
+
+    return () => window.clearInterval(intervalId);
+  }, [started]);
 
   // Main Canvas animation & resize loop (DPR-capped, frame-paced, and paused in background tabs)
   useEffect(() => {
@@ -301,6 +368,7 @@ export default function App() {
 
       // Reserve bottom space for the slim decoration bar on portrait & desktop
       const bottomReserve = immersiveFallbackRef.current ? 16 : height < 660 ? 74 : 84;
+      bottomReserveRef.current = bottomReserve;
       const topReserve = 14;
       transformRef.current = computeStageTransform(width, height, bottomReserve, topReserve);
       needsImmediateRender = true;
@@ -331,7 +399,15 @@ export default function App() {
       ambient.parallax.targetX = targetParallax.x;
       ambient.parallax.targetY = targetParallax.y;
       stepAmbient(ambient, sceneRef.current, now, prefersReducedMotion, startedRef.current);
-      renderChristmasScene(ctx, sceneRef.current, ambient, transformRef.current, now);
+      renderChristmasScene(
+        ctx,
+        sceneRef.current,
+        ambient,
+        transformRef.current,
+        now,
+        false,
+        bottomReserveRef.current
+      );
       rafId = window.requestAnimationFrame(frame);
     };
 
@@ -445,6 +521,9 @@ export default function App() {
   const handleOpenGreetingCard = useCallback(() => {
     soundEngine.unlockAndStartMusic();
     parallaxRef.current?.requestMobileSensorPermission();
+    if (ambientRef.current) {
+      scheduleAutoSantaVisit(ambientRef.current, performance.now(), true);
+    }
     setStarted(true);
   }, []);
 
@@ -542,6 +621,12 @@ export default function App() {
     allLightsSecretRef.current = false;
     angelChoirSecretRef.current = false;
     sleighSecretRef.current = false;
+    santaGiftMilestoneRef.current = false;
+    if (santaDelayTimerRef.current !== null) {
+      window.clearTimeout(santaDelayTimerRef.current);
+      santaDelayTimerRef.current = null;
+    }
+    dismissWavingSanta(ambient, now);
     ambient.magic.auroraSurgeUntil = 0;
     if (bannerTimerRef.current !== null) {
       window.clearTimeout(bannerTimerRef.current);
@@ -593,6 +678,59 @@ export default function App() {
       );
       const now = performance.now();
       const currentScene = sceneRef.current;
+
+      // 0. Priority: Tap the waving Santa at bottom-left -> joyful hop, repeat "Ho ho ho!", sparkles & bonus gift!
+      if (ambientRef.current) {
+        const santaTap = tryTapWavingSanta(ambientRef.current, localX, localY, now);
+        if (santaTap) {
+          const santaStagePos = clientToStage(
+            rect.left + santaTap.x,
+            rect.top + santaTap.y,
+            rect,
+            transformRef.current,
+            ambientRef.current.parallax
+          );
+          spawnSparkles(ambientRef.current, santaStagePos.x, santaStagePos.y - 12, 18, now, '#ffe892');
+
+          if (santaTap.retriggeredLaugh) {
+            soundEngine.playSantaHoHoHo();
+
+            // Gift a festive bonus present into the snow under the tree (up to 12 gifts)
+            if (currentScene.gifts.length < 12) {
+              const targetX = 82 + Math.random() * 236;
+              const targetY = 562 + Math.random() * 68;
+              const pos = clampGiftPosition(targetX, targetY);
+              const style = GIFT_STYLES[Math.floor(Math.random() * GIFT_STYLES.length)];
+              const width = 30 + Math.random() * 14;
+              const height = 26 + Math.random() * 12;
+              const id = `santa-gift-${now}-${Math.random().toString(36).slice(2, 7)}`;
+
+              const bonusGift: PlacedGift = {
+                id,
+                x: pos.x,
+                y: pos.y,
+                width,
+                height,
+                boxColor: style.boxColor,
+                ribbonColor: style.ribbonColor,
+                pattern: style.pattern,
+                placedAt: now,
+              };
+
+              setScene((prev) => ({
+                ...prev,
+                gifts: [...prev.gifts, bonusGift],
+              }));
+              setUndoStack((prev) => [...prev, { type: 'gift', id }]);
+              spawnSparkles(ambientRef.current, pos.x, pos.y - height * 0.4, 14, now, '#fff1b5');
+              showToast('Ho ho ho! Ein Bonus-Geschenk vom Weihnachtsmann!');
+            } else {
+              showToast('Ho ho ho! Frohe Weihnachten!');
+            }
+          }
+          return;
+        }
+      }
 
       // 0a. Priority: Catch a golden shooting star gliding across the night sky
       if (ambientRef.current) {
@@ -856,6 +994,12 @@ export default function App() {
         if (ambientRef.current) {
           spawnSparkles(ambientRef.current, pos.x, pos.y - height * 0.4, 7, now, '#ffe8a3');
         }
+        return;
+      }
+
+      // 5. No decoration selected: tapping on the tree gently reminds the user to pick an ornament
+      if (activeTool === null && resolveTreeDecorationPoint(x, y)) {
+        showToast('Wähle einen Baumschmuck aus!');
       }
     },
     [

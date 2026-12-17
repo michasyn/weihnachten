@@ -54,8 +54,21 @@ import {
   triggerBulldozerReset,
   triggerTreeShakeOnly,
 } from './resetBulldozer';
+import {
+  createSantaVisitState,
+  dismissSantaVisit,
+  drawWavingSanta,
+  isSantaVisitActive,
+  SantaTapResult,
+  SantaVisitState,
+  scheduleNextAutoSantaVisit,
+  stepSantaVisit,
+  triggerSantaVisit,
+  tryTapSantaVisit,
+} from './santaVisit';
 
 export { triggerAngelVeil, triggerMeteorShower, triggerSleighFlyby };
+export type { SantaTapResult };
 
 export interface StageTransform {
   scale: number;
@@ -160,6 +173,7 @@ export interface RendererAmbientState {
   particles: EffectParticle[];
   magic: MagicSceneState;
   resetSequence: ResetSequenceState;
+  santaVisit: SantaVisitState;
   warmth: number;
   /** Smoothly interpolated snowfall intensity (0 = gentle calm snow, 1 = dense festive flurry with breeze) */
   snowIntensity: number;
@@ -177,6 +191,7 @@ export function createAmbientState(): RendererAmbientState {
     particles: [],
     magic: createMagicState(),
     resetSequence: createResetSequenceState(),
+    santaVisit: createSantaVisitState(),
     warmth: 0,
     snowIntensity: 0,
     parallax: { x: 0, y: 0, targetX: 0, targetY: 0 },
@@ -186,6 +201,35 @@ export function createAmbientState(): RendererAmbientState {
 
 export function isResetAnimationActive(ambient: RendererAmbientState): boolean {
   return isBulldozerResetActive(ambient.resetSequence);
+}
+
+export function isWavingSantaActive(ambient: RendererAmbientState): boolean {
+  return isSantaVisitActive(ambient.santaVisit);
+}
+
+export function dismissWavingSanta(ambient: RendererAmbientState, now: number): void {
+  dismissSantaVisit(ambient.santaVisit, now);
+}
+
+export function triggerWavingSanta(ambient: RendererAmbientState, now: number): boolean {
+  return triggerSantaVisit(ambient.santaVisit, now);
+}
+
+export function scheduleAutoSantaVisit(
+  ambient: RendererAmbientState,
+  now: number,
+  isInitial = false
+): void {
+  scheduleNextAutoSantaVisit(ambient.santaVisit, now, isInitial);
+}
+
+export function tryTapWavingSanta(
+  ambient: RendererAmbientState,
+  screenX: number,
+  screenY: number,
+  now: number
+): SantaTapResult | null {
+  return tryTapSantaVisit(ambient.santaVisit, screenX, screenY, now);
 }
 
 export function startEmptyTreeShake(ambient: RendererAmbientState, now: number): void {
@@ -363,6 +407,7 @@ export function stepAmbient(
 
   stepMagicState(ambient.magic, scene, now, dt, started, reducedMotion);
   stepResetSequence(ambient.resetSequence, now, dt);
+  stepSantaVisit(ambient.santaVisit, now);
 
   const targetWarmth = computeTargetWarmth(scene);
   const lerpRate = Math.min(1, dt * 3.8);
@@ -430,7 +475,8 @@ export function renderChristmasScene(
   ambient: RendererAmbientState,
   transform: StageTransform,
   now: number,
-  useDirectBackdrop = false
+  useDirectBackdrop = false,
+  bottomBarReservePx = 80
 ): void {
   const { width, height, scale, offsetX, offsetY } = transform;
   const warmth = ambient.warmth;
@@ -790,6 +836,11 @@ export function renderChristmasScene(
 
   // 18. Subtle cool midnight vignette framing the outer corners
   drawSubtleVignette(ctx, width, height);
+
+  // 19. Waving "Ho ho ho!" Santa peeking cheerfully from the bottom-left corner (live only)
+  if (!useDirectBackdrop) {
+    drawWavingSanta(ctx, ambient.santaVisit, transform, now, bottomBarReservePx);
+  }
 
   ctx.restore();
 }
