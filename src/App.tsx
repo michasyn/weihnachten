@@ -128,6 +128,7 @@ export default function App() {
     install: promptNativeInstall,
   } = usePWAInstall();
   const [isExporting, setIsExporting] = useState(false);
+  const [isUpdatingApp, setIsUpdatingApp] = useState(false);
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(() =>
     Boolean(getNativeFullscreenElement())
   );
@@ -1031,6 +1032,44 @@ export default function App() {
     setInstallModalOpen(true);
   }, [isInstallable, promptNativeInstall, showToast]);
 
+  const handleUpdateApp = useCallback(async () => {
+    if (isUpdatingApp) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      showToast('Keine Internetverbindung – bitte später erneut versuchen');
+      return;
+    }
+
+    setIsUpdatingApp(true);
+    showToast('App wird aktualisiert …');
+
+    try {
+      if ('serviceWorker' in navigator) {
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(
+          registrations.map(async (reg) => {
+            try {
+              await reg.unregister();
+            } catch {
+              // Ignore individual unregister errors
+            }
+          })
+        );
+      }
+
+      if ('caches' in window) {
+        const cacheNames = await window.caches.keys();
+        await Promise.all(cacheNames.map((name) => window.caches.delete(name)));
+      }
+
+      // Force browser HTTP cache to revalidate the entry document before reloading
+      await fetch(window.location.href, { cache: 'reload' }).catch(() => {});
+    } catch {
+      // Proceed to reload even if storage APIs are restricted
+    }
+
+    window.location.reload();
+  }, [isUpdatingApp, showToast]);
+
   const handleShareOrSave = useCallback(async () => {
     if (isExporting || !ambientRef.current) return;
     setIsExporting(true);
@@ -1094,7 +1133,7 @@ export default function App() {
         className="block h-full w-full touch-none cursor-pointer"
       />
 
-      {/* Top-left Hamburger Menu (Share App, Share Photo, Undo, Clear Tree, Home Screen & App Info) */}
+      {/* Top-left Hamburger Menu (Share App, Share Photo, Undo, Clear Tree, Home Screen, Update & App Info) */}
       {started && !immersiveFallback && (
         <AppMenu
           open={menuOpen}
@@ -1103,12 +1142,14 @@ export default function App() {
           canUndo={undoStack.length > 0}
           canReset={hasResettableState}
           isExporting={isExporting}
+          isUpdating={isUpdatingApp}
           showInstallOption={!isInstalled}
           onShareApp={() => setShareModalOpen(true)}
           onSharePhoto={handleShareOrSave}
           onUndo={handleUndo}
           onReset={handleAnimatedReset}
           onInstallHomeScreen={handleInstallHomeScreen}
+          onUpdateApp={handleUpdateApp}
         />
       )}
 

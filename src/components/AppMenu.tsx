@@ -4,12 +4,14 @@ import {
   Check,
   Info,
   Menu,
+  RefreshCw,
   RotateCcw,
   Share2,
   Smartphone,
   Trash2,
   X,
 } from 'lucide-react';
+import { APP_VERSION } from '../greetingConfig';
 
 interface AppMenuProps {
   open: boolean;
@@ -18,12 +20,14 @@ interface AppMenuProps {
   canUndo: boolean;
   canReset: boolean;
   isExporting: boolean;
+  isUpdating: boolean;
   showInstallOption: boolean;
   onShareApp: () => void;
   onSharePhoto: () => void;
   onUndo: () => void;
   onReset: () => void;
   onInstallHomeScreen: () => void;
+  onUpdateApp: () => void;
 }
 
 export const AppMenu: React.FC<AppMenuProps> = ({
@@ -33,12 +37,14 @@ export const AppMenu: React.FC<AppMenuProps> = ({
   canUndo,
   canReset,
   isExporting,
+  isUpdating,
   showInstallOption,
   onShareApp,
   onSharePhoto,
   onUndo,
   onReset,
   onInstallHomeScreen,
+  onUpdateApp,
 }) => {
   useEffect(() => {
     if (!open) return;
@@ -161,6 +167,22 @@ export const AppMenu: React.FC<AppMenuProps> = ({
               </button>
             )}
 
+            <button
+              type="button"
+              role="menuitem"
+              disabled={isUpdating}
+              onClick={() => {
+                onClose();
+                onUpdateApp();
+              }}
+              className="flex w-full min-h-[44px] items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[14.5px] font-medium text-[#f7f0df] transition-colors hover:bg-white/10 active:bg-white/14 disabled:opacity-45 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
+            >
+              <RefreshCw
+                className={`h-[18px] w-[18px] shrink-0 text-[#eccd7c] ${isUpdating ? 'animate-spin' : ''}`}
+              />
+              <span>App aktualisieren</span>
+            </button>
+
             {/* Divider & App info */}
             <div className="my-1.5 border-t border-[#e7ca80]/20" />
 
@@ -173,7 +195,10 @@ export const AppMenu: React.FC<AppMenuProps> = ({
                 <p className="text-[13px] font-medium text-[#f5ecd9]">
                   Weihnachtsbaum-Simulator
                 </p>
-                <p className="text-[12px] text-[#c7d4ea]/80">
+                <p className="text-[12px] text-[#c7d4ea]/85">
+                  Version {APP_VERSION}
+                </p>
+                <p className="text-[12px] text-[#c7d4ea]/75">
                   © 2026 Michael Plein MICHASYN
                 </p>
               </div>

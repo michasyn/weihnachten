@@ -5,6 +5,11 @@
  * werden, bevor die Seite auf GitHub Pages veröffentlicht wird.
  */
 
+declare const __APP_VERSION__: string | undefined;
+
+export const APP_VERSION =
+  typeof __APP_VERSION__ === 'string' && __APP_VERSION__.length > 0 ? __APP_VERSION__ : '1.0.0';
+
 export const GREETING_TITLE = 'Frohe Weihnachten';
 
 export const DEFAULT_SENDER_NAME = 'Michael';
