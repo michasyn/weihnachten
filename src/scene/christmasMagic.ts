@@ -55,6 +55,8 @@ export interface MagicSceneState {
   /** Extra temporary aurora brilliance boosted when all 12 candles + star are lit */
   auroraSurge: number;
   auroraSurgeUntil: number;
+  /** Smoothly interpolated dedicated Polarlicht sky mode (0..1) toggled via the moon */
+  auroraModeLevel: number;
   shootingStars: ShootingStar[];
   caughtBursts: CaughtStarBurst[];
   nextShootingStarAt: number;
@@ -98,6 +100,7 @@ export function createMagicState(): MagicSceneState {
     magicLevel: 0,
     auroraSurge: 0,
     auroraSurgeUntil: 0,
+    auroraModeLevel: 0,
     shootingStars: [],
     caughtBursts: [],
     nextShootingStarAt: 0,
@@ -109,24 +112,32 @@ export function createMagicState(): MagicSceneState {
   };
 }
 
-/**
- * Computes a calm, invisible "Christmas Magic" score (0..1) from how lovingly
- * the tree has been illuminated and decorated — driving fireflies & subtle aurora.
- */
-export function computeTargetMagicLevel(scene: SceneState): number {
-  const litCandles = scene.candles.reduce((acc, c) => acc + (c.lit ? 1 : 0), 0);
+const sceneMagicMetricsCache = new WeakMap<SceneState, { magic: number; allLightsOn: boolean }>();
+
+function getSceneMagicMetrics(scene: SceneState): { magic: number; allLightsOn: boolean } {
+  const cached = sceneMagicMetricsCache.get(scene);
+  if (cached) return cached;
+
+  let litCandles = 0;
+  for (let i = 0; i < scene.candles.length; i++) {
+    if (scene.candles[i].lit) litCandles++;
+  }
+  const allLightsOn = scene.starLit && litCandles === scene.candles.length;
   const lightProgress = Math.min(1, (litCandles + (scene.starLit ? 2.2 : 0)) / 14.2);
 
-  const hasBauble = scene.ornaments.some((o) => o.kind === 'bauble');
-  const hasNature = scene.ornaments.some(
-    (o) =>
-      o.kind === 'pinecone' ||
-      o.kind === 'berries' ||
-      o.kind === 'apple' ||
-      o.kind === 'acorn'
-  );
-  const hasAngel = scene.ornaments.some((o) => o.kind === 'angel');
-  const hasBow = scene.ornaments.some((o) => o.kind === 'bow');
+  let hasBauble = false;
+  let hasNature = false;
+  let hasAngel = false;
+  let hasBow = false;
+  for (let i = 0; i < scene.ornaments.length; i++) {
+    const kind = scene.ornaments[i].kind;
+    if (kind === 'bauble') hasBauble = true;
+    else if (kind === 'angel') hasAngel = true;
+    else if (kind === 'bow') hasBow = true;
+    else if (kind === 'pinecone' || kind === 'berries' || kind === 'apple' || kind === 'acorn') {
+      hasNature = true;
+    }
+  }
   const hasGarland = scene.garlandStyle > 0;
   const hasGift = scene.gifts.length > 0;
 
@@ -147,7 +158,20 @@ export function computeTargetMagicLevel(scene: SceneState): number {
     (categoriesUsed / 6) * 0.28 +
     giftProgress * 0.1;
 
-  return Math.max(0, Math.min(1, raw));
+  const metrics = {
+    magic: Math.max(0, Math.min(1, raw)),
+    allLightsOn,
+  };
+  sceneMagicMetricsCache.set(scene, metrics);
+  return metrics;
+}
+
+/**
+ * Computes a calm, invisible "Christmas Magic" score (0..1) from how lovingly
+ * the tree has been illuminated and decorated — driving fireflies & subtle aurora.
+ */
+export function computeTargetMagicLevel(scene: SceneState): number {
+  return getSceneMagicMetrics(scene).magic;
 }
 
 function createSingleShootingStar(
@@ -208,14 +232,20 @@ export function stepMagicState(
   started: boolean,
   reducedMotion: boolean
 ): void {
-  // Smoothly blossom ambient Christmas magic level
-  const targetMagic = computeTargetMagicLevel(scene);
-  magic.magicLevel += (targetMagic - magic.magicLevel) * Math.min(1, dt * 1.4);
+  // Smoothly blossom ambient Christmas magic level (memoized per SceneState reference)
+  const sceneMetrics = getSceneMagicMetrics(scene);
+  magic.magicLevel += (sceneMetrics.magic - magic.magicLevel) * Math.min(1, dt * 1.4);
 
   // Smoothly swell & hold aurora surge during the all-lights celebration
-  const allLightsOn = scene.starLit && scene.candles.every((c) => c.lit);
-  const targetAuroraSurge = allLightsOn || now < magic.auroraSurgeUntil ? 1 : 0;
+  const targetAuroraSurge = sceneMetrics.allLightsOn || now < magic.auroraSurgeUntil ? 1 : 0;
   magic.auroraSurge += (targetAuroraSurge - magic.auroraSurge) * Math.min(1, dt * 1.15);
+
+  // Smoothly blossom dedicated Northern Lights when the user selects Polarlicht on the moon
+  const targetAuroraMode = scene.skyMode === 'aurora' ? 1 : 0;
+  magic.auroraModeLevel += (targetAuroraMode - magic.auroraModeLevel) * Math.min(1, dt * 1.65);
+  if (Math.abs(targetAuroraMode - magic.auroraModeLevel) < 0.002) {
+    magic.auroraModeLevel = targetAuroraMode;
+  }
 
   // Schedule occasional catchable golden shooting stars once the card is open
   if (started && !reducedMotion) {
@@ -336,6 +366,50 @@ export function tryCatchShootingStar(
   return null;
 }
 
+const AURORA_STEPS = 16;
+const AURORA_X = new Float32Array(AURORA_STEPS + 1);
+const AURORA_BOT_Y = new Float32Array(AURORA_STEPS + 1);
+const AURORA_U = new Float32Array(AURORA_STEPS + 1);
+const AURORA_PINCH = new Float32Array(AURORA_STEPS + 1);
+for (let i = 0; i <= AURORA_STEPS; i++) {
+  const u = i / AURORA_STEPS;
+  AURORA_U[i] = u;
+  AURORA_PINCH[i] = 0.55 + 0.45 * Math.sin(u * Math.PI);
+}
+
+const AURORA_RIBBONS = [
+  {
+    yFrac: 0.34,
+    speed: 0.24,
+    phase: 0.4,
+    hueA: '72, 232, 182',
+    hueB: '82, 188, 240',
+    ampBase: 22,
+    thickBase: 58,
+    alphaScale: 0.24,
+  },
+  {
+    yFrac: 0.52,
+    speed: 0.19,
+    phase: 2.3,
+    hueA: '96, 214, 242',
+    hueB: '176, 146, 250',
+    ampBase: 17,
+    thickBase: 48,
+    alphaScale: 0.18,
+  },
+  {
+    yFrac: 0.22,
+    speed: 0.15,
+    phase: 4.1,
+    hueA: '116, 242, 190',
+    hueB: '246, 214, 134',
+    ampBase: 15,
+    thickBase: 40,
+    alphaScale: 0.15,
+  },
+] as const;
+
 /**
  * Draws gentle, poetic Northern Lights (Aurora Borealis) undulating softly over the upper sky
  * as Christmas magic builds or when all lights are illuminated.
@@ -349,97 +423,66 @@ export function drawAuroraBorealis(
   t: number,
   magic: MagicSceneState,
   skyX: number,
-  skyY: number
+  skyY: number,
+  forceFullAurora = false
 ): void {
   const ambientFactor = Math.max(0, (magic.magicLevel - 0.36) / 0.64);
-  const strength = Math.min(1, ambientFactor * 0.68 + magic.auroraSurge * 0.62);
+  const modeStrength = forceFullAurora ? 1 : magic.auroraModeLevel;
+  const strength = Math.min(
+    1.35,
+    Math.max(ambientFactor * 0.68 + magic.auroraSurge * 0.62, modeStrength * 1.32)
+  );
   if (strength <= 0.01) return;
 
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
 
-  const bandTop = Math.max(12, height * 0.05) + skyY;
-  const bandHeight = Math.min(height * 0.36, horizonY * 0.56);
+  const bandTop = Math.max(12, height * 0.04) + skyY;
+  const bandHeight = Math.min(height * 0.4, horizonY * 0.62);
+  const spanW = width + 48;
+  const xBase = -24 + skyX * 0.6;
 
-  const ribbons: Array<{
-    yFrac: number;
-    speed: number;
-    phase: number;
-    hueA: string;
-    hueB: string;
-    amp: number;
-    thick: number;
-    alphaScale: number;
-  }> = [
-    {
-      yFrac: 0.36,
-      speed: 0.24,
-      phase: 0.4,
-      hueA: '74, 218, 174',
-      hueB: '82, 184, 232',
-      amp: 20 * scale,
-      thick: 54 * scale,
-      alphaScale: 0.2,
-    },
-    {
-      yFrac: 0.52,
-      speed: 0.19,
-      phase: 2.3,
-      hueA: '96, 206, 235',
-      hueB: '176, 152, 245',
-      amp: 16 * scale,
-      thick: 44 * scale,
-      alphaScale: 0.15,
-    },
-    {
-      yFrac: 0.24,
-      speed: 0.15,
-      phase: 4.1,
-      hueA: '116, 234, 186',
-      hueB: '246, 214, 134',
-      amp: 14 * scale,
-      thick: 36 * scale,
-      alphaScale: 0.12,
-    },
-  ];
+  // Precompute shared X coordinates once for all three ribbons
+  for (let i = 0; i <= AURORA_STEPS; i++) {
+    AURORA_X[i] = xBase + AURORA_U[i] * spanW;
+  }
 
-  const steps = 16;
-  for (const rb of ribbons) {
+  for (let r = 0; r < AURORA_RIBBONS.length; r++) {
+    const rb = AURORA_RIBBONS[r];
+    const amp = rb.ampBase * scale;
+    const thick = rb.thickBase * scale;
+    const halfThick = thick * 0.55;
     const baseY = bandTop + bandHeight * rb.yFrac;
-    const ribbonAlpha = strength * rb.alphaScale;
+    const ribbonAlpha = Math.min(0.46, strength * rb.alphaScale);
 
-    const grad = ctx.createLinearGradient(0, baseY - rb.thick * 0.9, 0, baseY + rb.thick * 0.9);
+    const grad = ctx.createLinearGradient(0, baseY - thick * 0.9, 0, baseY + thick * 0.9);
     grad.addColorStop(0, `rgba(${rb.hueB}, 0)`);
     grad.addColorStop(0.36, `rgba(${rb.hueA}, ${(ribbonAlpha * 0.95).toFixed(3)})`);
     grad.addColorStop(0.64, `rgba(${rb.hueB}, ${(ribbonAlpha * 0.65).toFixed(3)})`);
     grad.addColorStop(1, `rgba(${rb.hueA}, 0)`);
 
+    const tA = t * rb.speed + rb.phase;
+    const tB = -t * rb.speed * 0.7 + rb.phase;
+
     ctx.fillStyle = grad;
     ctx.beginPath();
 
-    // Top undulating edge
-    for (let i = 0; i <= steps; i++) {
-      const u = i / steps;
-      const x = -24 + u * (width + 48) + skyX * 0.6;
+    // Compute wave column once & trace top undulating edge left -> right
+    for (let i = 0; i <= AURORA_STEPS; i++) {
+      const u = AURORA_U[i];
       const wave =
-        Math.sin(u * Math.PI * 2.3 + t * rb.speed + rb.phase) * rb.amp +
-        Math.sin(u * Math.PI * 4.1 - t * rb.speed * 0.7 + rb.phase) * (rb.amp * 0.38);
-      const pinch = 0.55 + 0.45 * Math.sin(u * Math.PI);
-      const y = baseY + wave - rb.thick * 0.55 * pinch;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+        Math.sin(u * Math.PI * 2.3 + tA) * amp +
+        Math.sin(u * Math.PI * 4.1 + tB) * (amp * 0.38);
+      const offset = halfThick * AURORA_PINCH[i];
+      const topY = baseY + wave - offset;
+      AURORA_BOT_Y[i] = baseY + wave + offset;
+      if (i === 0) ctx.moveTo(AURORA_X[i], topY);
+      else ctx.lineTo(AURORA_X[i], topY);
     }
 
-    // Bottom undulating edge returning right -> left
-    for (let i = steps; i >= 0; i--) {
-      const u = i / steps;
-      const x = -24 + u * (width + 48) + skyX * 0.6;
-      const wave =
-        Math.sin(u * Math.PI * 2.3 + t * rb.speed + rb.phase) * rb.amp +
-        Math.sin(u * Math.PI * 4.1 - t * rb.speed * 0.7 + rb.phase) * (rb.amp * 0.38);
-      const pinch = 0.55 + 0.45 * Math.sin(u * Math.PI);
-      const y = baseY + wave + rb.thick * 0.55 * pinch;
-      ctx.lineTo(x, y);
+    // Bottom undulating edge returning right -> left using cached Y values
+    for (let i = AURORA_STEPS; i >= 0; i--) {
+      ctx.lineTo(AURORA_X[i], AURORA_BOT_Y[i]);
     }
 
     ctx.closePath();

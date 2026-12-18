@@ -41,6 +41,7 @@ export class ParallaxController {
   private onShakeCallback: (() => void) | null = null;
   private targetX = 0;
   private targetY = 0;
+  private readonly targetVec: ParallaxVector = { x: 0, y: 0 };
 
   private orientationBound = false;
   private motionBound = false;
@@ -168,9 +169,13 @@ export class ParallaxController {
 
   public getTarget(): ParallaxVector {
     if (this.reducedMotion) {
-      return { x: 0, y: 0 };
+      this.targetVec.x = 0;
+      this.targetVec.y = 0;
+    } else {
+      this.targetVec.x = this.targetX;
+      this.targetVec.y = this.targetY;
     }
-    return { x: this.targetX, y: this.targetY };
+    return this.targetVec;
   }
 
   public dispose(): void {

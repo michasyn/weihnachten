@@ -76,9 +76,25 @@ import {
   TreeFireRescueState,
   triggerTreeFireRescue,
 } from './treeFireRescue';
+import {
+  createSnowballSnowmanState,
+  dismissSnowman,
+  drawSnowballScreenEffects,
+  drawSnowballSnowman,
+  hitTestSnowman,
+  SNOWMAN_SCALE,
+  SnowballSnowmanState,
+  stepSnowballSnowman,
+  summonSnowman,
+  triggerSnowmanThrow,
+} from './snowballSnowman';
 
 export { triggerAngelVeil, triggerMeteorShower, triggerSleighFlyby };
 export type { FireRescueStepEvents, SantaTapResult };
+
+export interface AmbientStepEvents extends FireRescueStepEvents {
+  snowballSplats: number;
+}
 
 export interface StageTransform {
   scale: number;
@@ -89,7 +105,7 @@ export interface StageTransform {
 }
 
 export interface EffectParticle {
-  kind: 'sparkle' | 'smoke';
+  kind: 'sparkle' | 'smoke' | 'star';
   x: number;
   y: number;
   vx: number;
@@ -98,6 +114,8 @@ export interface EffectParticle {
   bornAt: number;
   lifeMs: number;
   color: string;
+  rotation?: number;
+  spin?: number;
 }
 
 export interface ParallaxState {
@@ -137,6 +155,21 @@ const ZERO_PARALLAX_OFFSETS: ParallaxOffsets = {
   nearSnowY: 0,
 };
 
+const LIVE_PARALLAX_OFFSETS: ParallaxOffsets = {
+  skyX: 0,
+  skyY: 0,
+  forestX: 0,
+  forestY: 0,
+  farSnowX: 0,
+  farSnowY: 0,
+  foregroundX: 0,
+  foregroundY: 0,
+  midSnowX: 0,
+  midSnowY: 0,
+  nearSnowX: 0,
+  nearSnowY: 0,
+};
+
 /**
  * Computes monotonically ordered 2.5D depth offsets (in CSS screen pixels)
  * from deep sky (-1.35) through horizon forest (-0.25), far snow (+0.38),
@@ -144,11 +177,28 @@ const ZERO_PARALLAX_OFFSETS: ParallaxOffsets = {
  */
 export function computeParallaxLayerOffsets(
   parallax: ParallaxState,
-  scale: number
+  scale: number,
+  out?: ParallaxOffsets
 ): ParallaxOffsets {
   const pScale = Math.max(0.75, Math.min(1.3, scale));
   const unitX = parallax.x * 11 * pScale;
   const unitY = parallax.y * 6.5 * pScale;
+
+  if (out) {
+    out.skyX = -unitX * 1.35;
+    out.skyY = -unitY * 1.2;
+    out.forestX = -unitX * 0.25;
+    out.forestY = -unitY * 0.25;
+    out.farSnowX = unitX * 0.38;
+    out.farSnowY = unitY * 0.35;
+    out.foregroundX = unitX * 1.0;
+    out.foregroundY = unitY * 0.95;
+    out.midSnowX = unitX * 1.8;
+    out.midSnowY = unitY * 1.55;
+    out.nearSnowX = unitX * 2.7;
+    out.nearSnowY = unitY * 2.3;
+    return out;
+  }
 
   return {
     skyX: -unitX * 1.35,
@@ -185,6 +235,7 @@ export interface RendererAmbientState {
   resetSequence: ResetSequenceState;
   santaVisit: SantaVisitState;
   fireRescue: TreeFireRescueState;
+  snowman: SnowballSnowmanState;
   warmth: number;
   /** Smoothly interpolated snowfall intensity (0 = gentle calm snow, 1 = dense festive flurry with breeze) */
   snowIntensity: number;
@@ -204,6 +255,7 @@ export function createAmbientState(): RendererAmbientState {
     resetSequence: createResetSequenceState(),
     santaVisit: createSantaVisitState(),
     fireRescue: createFireRescueState(),
+    snowman: createSnowballSnowmanState(),
     warmth: 0,
     snowIntensity: 0,
     parallax: { x: 0, y: 0, targetX: 0, targetY: 0 },
@@ -227,7 +279,49 @@ export function startTreeFireRescue(
   const stageRightEdge = (transform.width - transform.offsetX) / Math.max(0.2, transform.scale);
   const stageLeftEdge = -transform.offsetX / Math.max(0.2, transform.scale);
   dismissSantaVisit(ambient.santaVisit, now);
+  dismissSnowman(ambient.snowman, now);
   return triggerTreeFireRescue(ambient.fireRescue, now, stageLeftEdge, stageRightEdge);
+}
+
+export function summonSnowballSnowman(
+  ambient: RendererAmbientState,
+  now: number
+): boolean {
+  return summonSnowman(ambient.snowman, now);
+}
+
+export function dismissSnowballSnowman(
+  ambient: RendererAmbientState,
+  now: number
+): void {
+  dismissSnowman(ambient.snowman, now);
+}
+
+export function tryTapSnowballSnowman(
+  ambient: RendererAmbientState,
+  stageX: number,
+  stageY: number,
+  transform: StageTransform,
+  now: number
+): boolean {
+  if (!hitTestSnowman(ambient.snowman, stageX, stageY)) return false;
+  const p = computeParallaxLayerOffsets(ambient.parallax, transform.scale);
+  const handScreenX =
+    transform.offsetX +
+    (ambient.snowman.stageX + 14 * SNOWMAN_SCALE) * transform.scale +
+    p.foregroundX;
+  const handScreenY =
+    transform.offsetY +
+    (ambient.snowman.stageY - 42 * SNOWMAN_SCALE) * transform.scale +
+    p.foregroundY;
+  return triggerSnowmanThrow(
+    ambient.snowman,
+    handScreenX,
+    handScreenY,
+    transform.width,
+    transform.height,
+    now
+  );
 }
 
 export function isWavingSantaActive(ambient: RendererAmbientState): boolean {
@@ -339,6 +433,43 @@ export function spawnCandleSmoke(
   }
 }
 
+/** Launches a lush, festive golden & ivory star-rain fountain upward out of Santa's wiggle gift */
+export function spawnStarRainFountain(
+  ambient: RendererAmbientState,
+  x: number,
+  y: number,
+  now: number
+): void {
+  const starColors = ['#fff5c4', '#ffd966', '#ffe896', '#ffffff', '#ffcb52', '#ff8c9e'];
+  const waves = [
+    { delay: 0, count: 18, speedMin: 155, speedMax: 245 },
+    { delay: 95, count: 14, speedMin: 135, speedMax: 220 },
+    { delay: 195, count: 12, speedMin: 115, speedMax: 190 },
+  ];
+
+  for (const wave of waves) {
+    for (let i = 0; i < wave.count; i++) {
+      const spread = (Math.random() - 0.5) * 1.18;
+      const angle = -Math.PI * 0.5 + spread;
+      const speed = wave.speedMin + Math.random() * (wave.speedMax - wave.speedMin);
+      const isStar = i % 3 !== 0;
+      ambient.particles.push({
+        kind: isStar ? 'star' : 'sparkle',
+        x: x + (Math.random() - 0.5) * 20,
+        y: y + (Math.random() - 0.5) * 6,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        radius: isStar ? 2.8 + Math.random() * 2.9 : 2.2 + Math.random() * 2.4,
+        bornAt: now + wave.delay + Math.random() * 45,
+        lifeMs: 1150 + Math.random() * 680,
+        color: starColors[Math.floor(Math.random() * starColors.length)],
+        rotation: Math.random() * Math.PI * 2,
+        spin: (Math.random() - 0.5) * 7.5,
+      });
+    }
+  }
+}
+
 /**
  * Computes how the 400 x 720 tree stage fits harmoniously inside any viewport.
  * Leaves room at the bottom for the mobile toolbar when live, or centers cleanly for PNG export.
@@ -347,13 +478,15 @@ export function computeStageTransform(
   width: number,
   height: number,
   bottomReservePx = 76,
-  topReservePx = 12
+  topReservePx = 12,
+  rightReservePx = 0
 ): StageTransform {
+  const usableW = Math.max(200, width - rightReservePx);
   const usableH = Math.max(240, height - bottomReservePx - topReservePx);
   const scaleH = usableH / (STAGE_H - 52);
-  const scaleW = width / (STAGE_W * 0.96);
+  const scaleW = usableW / (STAGE_W * 0.96);
   const scale = Math.min(scaleH, scaleW);
-  const offsetX = (width - STAGE_W * scale) * 0.5;
+  const offsetX = (usableW - STAGE_W * scale) * 0.5;
   const offsetY = topReservePx + (usableH - (STAGE_H - 52) * scale) * 0.52 - 14 * scale;
 
   return { scale, offsetX, offsetY, width, height };
@@ -396,10 +529,19 @@ export function getMoonScreenMetrics(
   return { x, y, radius, hitRadius };
 }
 
+const sceneWarmthCache = new WeakMap<SceneState, number>();
+
 export function computeTargetWarmth(scene: SceneState): number {
-  const litCandles = scene.candles.reduce((acc, c) => acc + (c.lit ? 1 : 0), 0);
+  const cached = sceneWarmthCache.get(scene);
+  if (cached !== undefined) return cached;
+  let litCandles = 0;
+  for (let i = 0; i < scene.candles.length; i++) {
+    if (scene.candles[i].lit) litCandles++;
+  }
   const raw = (litCandles + (scene.starLit ? 2.2 : 0)) / 14.2;
-  return Math.max(0, Math.min(1, raw));
+  const value = Math.max(0, Math.min(1, raw));
+  sceneWarmthCache.set(scene, value);
+  return value;
 }
 
 export function tryCatchShootingStarAtPoint(
@@ -428,7 +570,7 @@ export function stepAmbient(
   now: number,
   reducedMotion: boolean,
   started = false
-): FireRescueStepEvents {
+): AmbientStepEvents {
   const dt = Math.min(0.05, Math.max(0.001, (now - ambient.lastFrameTime) / 1000));
   ambient.lastFrameTime = now;
 
@@ -436,6 +578,7 @@ export function stepAmbient(
   stepResetSequence(ambient.resetSequence, now, dt);
   stepSantaVisit(ambient.santaVisit, now);
   const fireEvents = stepFireRescue(ambient.fireRescue, now, dt);
+  const snowballSplats = stepSnowballSnowman(ambient.snowman, now, dt);
 
   const targetWarmth = computeTargetWarmth(scene);
   const lerpRate = Math.min(1, dt * 3.8);
@@ -448,8 +591,8 @@ export function stepAmbient(
   ambient.parallax.x += (targetPX - ambient.parallax.x) * parallaxLerp;
   ambient.parallax.y += (targetPY - ambient.parallax.y) * parallaxLerp;
 
-  // Smoothly ramp snowfall intensity up/down when the user toggles the crescent moon
-  const targetSnowIntensity = scene.heavySnow ? 1 : 0;
+  // Smoothly ramp snowfall intensity up/down when the user cycles the crescent moon
+  const targetSnowIntensity = scene.skyMode === 'heavy-snow' ? 1 : 0;
   const snowLerp = 1 - Math.exp(-dt * 1.65);
   ambient.snowIntensity += (targetSnowIntensity - ambient.snowIntensity) * snowLerp;
   if (Math.abs(targetSnowIntensity - ambient.snowIntensity) < 0.002) {
@@ -461,7 +604,14 @@ export function stepAmbient(
     ? 0
     : ambient.snowIntensity * (0.048 + 0.016 * Math.sin(now * 0.00072));
 
-  for (const flake of ambient.snow) {
+  const snowIntensity = ambient.snowIntensity;
+  const snowList = ambient.snow;
+  for (let i = 0; i < snowList.length; i++) {
+    const flake = snowList[i];
+    // Skip stepping heavy-snow flakes while invisible in calm snowfall mode
+    if (flake.intensityThreshold > 0 && snowIntensity <= flake.intensityThreshold) {
+      continue;
+    }
     const layerWind = flake.layer === 0 ? 0.52 : flake.layer === 1 ? 0.88 : 1.28;
     flake.ny += flake.speedY * dt * fallMultiplier;
     if (windSwell > 0.0005) {
@@ -484,7 +634,13 @@ export function stepAmbient(
     }
     p.x += p.vx * dt;
     p.y += p.vy * dt;
-    if (p.kind === 'sparkle') {
+    if (p.kind === 'star') {
+      p.vx *= 0.985;
+      p.vy += 175 * dt;
+      if (p.rotation !== undefined && p.spin !== undefined) {
+        p.rotation += p.spin * dt;
+      }
+    } else if (p.kind === 'sparkle') {
       p.vx *= 0.96;
       p.vy += 12 * dt;
     } else {
@@ -493,7 +649,7 @@ export function stepAmbient(
     }
   }
 
-  return fireEvents;
+  return { ...fireEvents, snowballSplats };
 }
 
 /**
@@ -521,7 +677,7 @@ export function renderChristmasScene(
   // Monotonic 2.5D depth offsets (strictly zeroed for centered high-res PNG export)
   const p = useDirectBackdrop
     ? ZERO_PARALLAX_OFFSETS
-    : computeParallaxLayerOffsets(ambient.parallax, scale);
+    : computeParallaxLayerOffsets(ambient.parallax, scale, LIVE_PARALLAX_OFFSETS);
 
   const treeCenterScreenX = offsetX + TREE_CENTER_X * scale + p.foregroundX;
   const shiftedSnowBaseY = snowBaseY + p.foregroundY;
@@ -552,7 +708,7 @@ export function renderChristmasScene(
   }
 
   const activeSnowIntensity = useDirectBackdrop
-    ? scene.heavySnow
+    ? scene.skyMode === 'heavy-snow'
       ? 1
       : 0
     : ambient.snowIntensity;
@@ -560,7 +716,18 @@ export function renderChristmasScene(
   if (useDirectBackdrop) {
     // Direct unshifted composite for crisp 1080x1920 PNG export
     paintStaticPainterlyBackdrop(ctx, width, height, horizonY, snowBaseY, scale);
-    drawAuroraBorealis(ctx, width, height, horizonY, scale, t, ambient.magic, 0, 0);
+    drawAuroraBorealis(
+      ctx,
+      width,
+      height,
+      horizonY,
+      scale,
+      t,
+      ambient.magic,
+      0,
+      0,
+      scene.skyMode === 'aurora'
+    );
     drawPainterlyStars(ctx, ambient.skyStars, width, height, scale, t, 0, 0, 0, 0, 'all');
     drawPainterlyCrescentMoon(ctx, moonX, moonY, moonRadius, t, 0);
     drawSleighFlyby(ctx, ambient.magic, width, height, scale, now, 0, 0, moonBaseX, moonBaseY, starBaseY);
@@ -731,9 +898,7 @@ export function renderChristmasScene(
     for (const ornament of scene.ornaments) {
       drawOrnament(ctx, ornament, scene, warmth, now);
     }
-    for (const candle of scene.candles) {
-      drawCandle(ctx, candle, now, t);
-    }
+    drawCandlesBatch(ctx, scene.candles, now, t);
     drawTreetopStar(ctx, scene.starLit, scene.starChangedAt, now, t);
     drawAllGifts(ctx, scene.gifts, warmth, now, t, scene.greetingOpened);
   } else {
@@ -782,9 +947,7 @@ export function renderChristmasScene(
           ctx.rect(0, 0, STAGE_W, sweepY);
           ctx.clip();
           drawChristmasTreeFoliage(ctx, warmth);
-          for (let i = 0; i < scene.candles.length; i++) {
-            drawCandle(ctx, scene.candles[i], now, t);
-          }
+          drawCandlesBatch(ctx, scene.candles, now, t);
           drawTreetopStar(ctx, scene.starLit, scene.starChangedAt, now, t);
           ctx.restore();
         }
@@ -809,9 +972,7 @@ export function renderChristmasScene(
           for (let i = 0; i < liveSplit.activeOrnaments.length; i++) {
             drawOrnament(ctx, liveSplit.activeOrnaments[i], scene, warmth, now);
           }
-          for (let i = 0; i < scene.candles.length; i++) {
-            drawCandle(ctx, scene.candles[i], now, t);
-          }
+          drawCandlesBatch(ctx, scene.candles, now, t);
           drawTreetopStar(ctx, scene.starLit, scene.starChangedAt, now, t);
           ctx.restore();
         }
@@ -842,10 +1003,8 @@ export function renderChristmasScene(
         }
       }
 
-      // 13. 12 Fixed Candles + local golden light pools
-      for (let i = 0; i < scene.candles.length; i++) {
-        drawCandle(ctx, scene.candles[i], now, t);
-      }
+      // 13. 12 Fixed Candles + local golden light pools (batched single 'screen' pass)
+      drawCandlesBatch(ctx, scene.candles, now, t);
 
       // 14. Treetop Star (pre-rendered metallic sprites + rotating starburst)
       drawTreetopStar(ctx, scene.starLit, scene.starChangedAt, now, t);
@@ -891,6 +1050,9 @@ export function renderChristmasScene(
 
     // Christmas Elf driving the orange bulldozer across the snow from right to left
     drawElfBulldozer(ctx, resetSeq, now);
+
+    // Cheeky little snowball snowman standing in the snow meadow to the left of the tree
+    drawSnowballSnowman(ctx, ambient.snowman, warmth, now);
 
     // Special heirloom golden greeting gift always stays safely preserved in the foreground
     drawSpecialGreetingGift(ctx, warmth, t, scene.greetingOpened);
@@ -947,9 +1109,10 @@ export function renderChristmasScene(
   // 18. Subtle cool midnight vignette framing the outer corners
   drawSubtleVignette(ctx, width, height);
 
-  // 19. Waving "Ho ho ho!" Santa peeking cheerfully from the bottom-left corner (live only)
+  // 19. Waving "Ho ho ho!" Santa peeking cheerfully from the bottom-left corner & flying snowballs/screen splats (live only)
   if (!useDirectBackdrop) {
     drawWavingSanta(ctx, ambient.santaVisit, transform, now, bottomBarReservePx);
+    drawSnowballScreenEffects(ctx, ambient.snowman, now);
   }
 
   ctx.restore();
@@ -1027,7 +1190,7 @@ function updateAndDrawCachedTreeStage(
 
   for (let i = 0; i < scene.gifts.length; i++) {
     const g = scene.gifts[i];
-    const settled = now - g.placedAt >= GIFT_SETTLE_MS;
+    const settled = !g.isSantaSurprise && now - g.placedAt >= GIFT_SETTLE_MS;
     const isFront = g.y >= SPECIAL_GIFT.y;
     if (settled) {
       const h =
@@ -1758,39 +1921,87 @@ function drawGarlands(
   ctx.restore();
 }
 
-function drawCandle(
+// Reusable per-frame scratch buffers for batched candle flame rendering (max 16 candles, zero GC)
+const CANDLE_MAX_BATCH = 16;
+const candleLitIdx = new Int8Array(CANDLE_MAX_BATCH);
+const candleIgnite = new Float32Array(CANDLE_MAX_BATCH);
+const candleSway = new Float32Array(CANDLE_MAX_BATCH);
+const candleFlameH = new Float32Array(CANDLE_MAX_BATCH);
+const candleFlameW = new Float32Array(CANDLE_MAX_BATCH);
+const candleHaloR = new Float32Array(CANDLE_MAX_BATCH);
+
+/**
+ * Draws all Christmas tree candles in tightly batched passes:
+ * 1. All wax bodies & brass clip holders (pre-baked sprite)
+ * 2. One single ctx.save() + 'screen' pass for all lit golden halos
+ * 3. One single path fill for all outer amber-gold flames
+ * 4. All incandescent white-gold inner cores (single fillStyle)
+ * 5. Any fading blowout embers
+ */
+function drawCandlesBatch(
   ctx: CanvasRenderingContext2D,
-  candle: SceneState['candles'][number],
+  candles: SceneState['candles'],
   now: number,
   t: number
 ): void {
-  const { x, y, lit, phase, changedAt } = candle;
   const sprites = getEffectSprites();
+  const candleBody = sprites.candleBody;
+  const warmGlow = sprites.warmGlow;
   const candleH = 18;
+  const count = Math.min(candles.length, CANDLE_MAX_BATCH);
 
-  // Pre-rendered brass clip holder, wax cylinder & wick (anchor at (10, 24) in 20x32 logical space)
-  ctx.drawImage(sprites.candleBody, x - 10, y - 24, 20, 32);
+  let litCount = 0;
+  let hasEmbers = false;
 
-  if (lit) {
-    const igniteAnim = Math.max(0, Math.min(1, (now - changedAt) / 220));
-    if (igniteAnim > 0.01) {
-      const flickerA = Math.sin(t * 7.8 + phase) * 0.5 + Math.sin(t * 13.4 + phase * 1.9) * 0.3;
-      const flickerB = Math.cos(t * 6.1 + phase * 0.7);
-      const sway = flickerA * 1.25;
-      const flameH = Math.max(0.5, (11.5 + flickerB * 1.4) * igniteAnim);
-      const flameW = Math.max(0.4, (4.3 + flickerA * 0.35) * igniteAnim);
-      const flameBaseY = y - candleH - 2.5;
+  // Pass 1: Draw all brass holders, wax bodies & wicks while gathering active flame metrics
+  for (let i = 0; i < count; i++) {
+    const candle = candles[i];
+    ctx.drawImage(candleBody, candle.x - 10, candle.y - 24, 20, 32);
 
-      // Warm golden candlelight halo via cached glow sprite
-      ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      const haloR = Math.max(2.5, (46 + flickerB * 4.5) * igniteAnim);
-      ctx.globalAlpha = 0.68 * igniteAnim;
-      ctx.drawImage(sprites.warmGlow, x - haloR, flameBaseY - 4 - haloR, haloR * 2, haloR * 2);
-      ctx.restore();
+    if (candle.lit) {
+      const igniteAnim = Math.max(0, Math.min(1, (now - candle.changedAt) / 220));
+      if (igniteAnim > 0.01) {
+        const phase = candle.phase;
+        const flickerA =
+          Math.sin(t * 7.8 + phase) * 0.5 + Math.sin(t * 13.4 + phase * 1.9) * 0.3;
+        const flickerB = Math.cos(t * 6.1 + phase * 0.7);
+        candleLitIdx[litCount] = i;
+        candleIgnite[litCount] = igniteAnim;
+        candleSway[litCount] = flickerA * 1.25;
+        candleFlameH[litCount] = Math.max(0.5, (11.5 + flickerB * 1.4) * igniteAnim);
+        candleFlameW[litCount] = Math.max(0.4, (4.3 + flickerA * 0.35) * igniteAnim);
+        candleHaloR[litCount] = Math.max(2.5, (46 + flickerB * 4.5) * igniteAnim);
+        litCount++;
+      }
+    } else if (candle.changedAt > 0 && now - candle.changedAt < 450) {
+      hasEmbers = true;
+    }
+  }
 
-      // Outer amber-gold teardrop flame (zero per-frame gradient allocation)
-      ctx.beginPath();
+  if (litCount > 0) {
+    // Pass 2: Single batched 'screen' pass for all warm golden candle halos
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    for (let k = 0; k < litCount; k++) {
+      const c = candles[candleLitIdx[k]];
+      const flameBaseY = c.y - candleH - 2.5;
+      const haloR = candleHaloR[k];
+      ctx.globalAlpha = 0.68 * candleIgnite[k];
+      ctx.drawImage(warmGlow, c.x - haloR, flameBaseY - 4 - haloR, haloR * 2, haloR * 2);
+    }
+    ctx.restore();
+
+    // Pass 3: Single batched path & fill for all outer amber-gold teardrop flames
+    ctx.fillStyle = '#ffbe3d';
+    ctx.beginPath();
+    for (let k = 0; k < litCount; k++) {
+      const c = candles[candleLitIdx[k]];
+      const x = c.x;
+      const flameBaseY = c.y - candleH - 2.5;
+      const flameW = candleFlameW[k];
+      const flameH = candleFlameH[k];
+      const sway = candleSway[k];
+
       ctx.moveTo(x, flameBaseY);
       ctx.bezierCurveTo(
         x - flameW,
@@ -1808,13 +2019,21 @@ function drawCandle(
         x,
         flameBaseY
       );
-      ctx.fillStyle = '#ffbe3d';
-      ctx.fill();
+    }
+    ctx.fill();
 
-      // Warm amber lower body + white-gold incandescent core
+    // Pass 4: Incandescent white-gold inner flame cores (single fillStyle)
+    ctx.fillStyle = '#fffdf2';
+    for (let k = 0; k < litCount; k++) {
+      const c = candles[candleLitIdx[k]];
+      const flameBaseY = c.y - candleH - 2.5;
+      const flameW = candleFlameW[k];
+      const flameH = candleFlameH[k];
+      const sway = candleSway[k];
+
       ctx.beginPath();
       ctx.ellipse(
-        x + sway * 0.28,
+        c.x + sway * 0.28,
         flameBaseY - flameH * 0.34,
         Math.max(0.2, flameW * 0.4),
         Math.max(0.2, flameH * 0.32),
@@ -1822,18 +2041,23 @@ function drawCandle(
         0,
         Math.PI * 2
       );
-      ctx.fillStyle = '#fffdf2';
       ctx.fill();
     }
-  } else if (changedAt > 0) {
-    const elapsedOff = Math.max(0, now - changedAt);
-    if (elapsedOff < 450) {
-      // Tiny fading ember glow right after blowing out
-      const emberAlpha = Math.max(0, 1 - elapsedOff / 450);
-      ctx.fillStyle = `rgba(255, 130, 50, ${emberAlpha.toFixed(3)})`;
-      ctx.beginPath();
-      ctx.arc(x, y - candleH - 3.6, 1.7, 0, Math.PI * 2);
-      ctx.fill();
+  }
+
+  // Pass 5: Fading ember glow right after blowing out a candle
+  if (hasEmbers) {
+    for (let i = 0; i < count; i++) {
+      const c = candles[i];
+      if (c.lit || c.changedAt <= 0) continue;
+      const elapsedOff = Math.max(0, now - c.changedAt);
+      if (elapsedOff < 450) {
+        const emberAlpha = Math.max(0, 1 - elapsedOff / 450);
+        ctx.fillStyle = `rgba(255, 130, 50, ${emberAlpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(c.x, c.y - candleH - 3.6, 1.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   }
 }
@@ -2616,6 +2840,11 @@ function drawUserGift(
   warmth: number,
   now: number
 ): void {
+  if (gift.isSantaSurprise) {
+    drawSantaSurpriseGift(ctx, gift, warmth, now);
+    return;
+  }
+
   const age = Math.max(0, (now - gift.placedAt) / 1000);
   // Soft cozy settle bounce when freshly placed
   const bounce =
@@ -2718,6 +2947,521 @@ function drawUserGift(
   ctx.restore();
 }
 
+interface SantaGiftSpriteSet {
+  bodyBase: HTMLCanvasElement;
+  bodyOverlay: HTMLCanvasElement;
+  sheenStrip: HTMLCanvasElement;
+  lid: HTMLCanvasElement;
+  bodyPad: number;
+  bodyLogicalW: number;
+  bodyLogicalH: number;
+  sheenW: number;
+  sheenCenterX: number;
+  lidPadX: number;
+  lidPadTop: number;
+  lidLogicalW: number;
+  lidLogicalH: number;
+}
+
+const santaGiftSpriteCache = new Map<string, SantaGiftSpriteSet>();
+
+function getSantaGiftSprites(w: number, h: number): SantaGiftSpriteSet {
+  const key = `${w}x${h}`;
+  const existing = santaGiftSpriteCache.get(key);
+  if (existing) return existing;
+
+  const left = -w * 0.5;
+  const top = -h * 0.5;
+  const ribW = Math.max(7.5, w * 0.165);
+
+  const bodyPad = 2;
+  const bodyLogicalW = w + bodyPad * 2;
+  const bodyLogicalH = h + bodyPad * 2;
+
+  // 1. Shimmering antique-gold satin box base
+  const bodyBase = document.createElement('canvas');
+  bodyBase.width = Math.ceil(bodyLogicalW * 2);
+  bodyBase.height = Math.ceil(bodyLogicalH * 2);
+  const bCtx = bodyBase.getContext('2d');
+  if (bCtx) {
+    bCtx.save();
+    bCtx.scale(2, 2);
+    bCtx.translate(bodyPad + w * 0.5, bodyPad + h * 0.5);
+    const goldBody = bCtx.createLinearGradient(left, top + 6, left + w, top + h);
+    goldBody.addColorStop(0, '#f4d678');
+    goldBody.addColorStop(0.42, '#dfb147');
+    goldBody.addColorStop(0.8, '#c28d28');
+    goldBody.addColorStop(1, '#986919');
+    bCtx.fillStyle = goldBody;
+    bCtx.beginPath();
+    bCtx.roundRect(left, top + 6, w, h - 6, 3.5);
+    bCtx.fill();
+    bCtx.restore();
+  }
+
+  // 2. Pre-baked diagonal satin sheen strip (avoids per-frame CanvasGradient creation)
+  const sheenW = 48;
+  const sheenCenterX = 24;
+  const sheenStrip = document.createElement('canvas');
+  sheenStrip.width = Math.ceil(sheenW * 2);
+  sheenStrip.height = Math.ceil(h * 2);
+  const sCtx = sheenStrip.getContext('2d');
+  if (sCtx) {
+    sCtx.save();
+    sCtx.scale(2, 2);
+    const sheen = sCtx.createLinearGradient(sheenCenterX - 10, 0, sheenCenterX + 14, h);
+    sheen.addColorStop(0, 'rgba(255, 250, 224, 0)');
+    sheen.addColorStop(0.5, 'rgba(255, 250, 224, 0.34)');
+    sheen.addColorStop(1, 'rgba(255, 250, 224, 0)');
+    sCtx.fillStyle = sheen;
+    sCtx.fillRect(0, 0, sheenW, h);
+    sCtx.restore();
+  }
+
+  // 3. Embossed ivory-gold stars, gold border trim & royal-crimson velvet ribbons
+  const bodyOverlay = document.createElement('canvas');
+  bodyOverlay.width = Math.ceil(bodyLogicalW * 2);
+  bodyOverlay.height = Math.ceil(bodyLogicalH * 2);
+  const oCtx = bodyOverlay.getContext('2d');
+  if (oCtx) {
+    oCtx.save();
+    oCtx.scale(2, 2);
+    oCtx.translate(bodyPad + w * 0.5, bodyPad + h * 0.5);
+
+    oCtx.save();
+    oCtx.beginPath();
+    oCtx.roundRect(left, top + 6, w, h - 6, 3.5);
+    oCtx.clip();
+    oCtx.fillStyle = 'rgba(255, 248, 212, 0.65)';
+    drawMiniStar(oCtx, left + w * 0.22, top + h * 0.44, 3.2);
+    drawMiniStar(oCtx, left + w * 0.78, top + h * 0.4, 2.8);
+    drawMiniStar(oCtx, left + w * 0.26, top + h * 0.78, 2.6);
+    drawMiniStar(oCtx, left + w * 0.76, top + h * 0.76, 3.3);
+    oCtx.restore();
+
+    oCtx.strokeStyle = 'rgba(255, 240, 186, 0.55)';
+    oCtx.lineWidth = 0.9;
+    oCtx.beginPath();
+    oCtx.roundRect(left + 0.5, top + 6.5, w - 1, h - 7, 3.2);
+    oCtx.stroke();
+
+    oCtx.fillStyle = '#b91c2e';
+    oCtx.fillRect(-ribW * 0.5, top + 6, ribW, h - 6);
+    oCtx.fillRect(left, top + h * 0.52, w, ribW * 0.74);
+
+    oCtx.fillStyle = '#fae196';
+    oCtx.fillRect(-ribW * 0.5, top + 6, 0.9, h - 6);
+    oCtx.fillRect(ribW * 0.5 - 0.9, top + 6, 0.9, h - 6);
+    oCtx.restore();
+  }
+
+  // 4. Detached overhanging gold lid + lush double-loop crimson bow
+  const lidPadX = 6;
+  const lidPadTop = 18;
+  const lidLogicalW = w + lidPadX * 2;
+  const lidLogicalH = 32;
+  const lid = document.createElement('canvas');
+  lid.width = Math.ceil(lidLogicalW * 2);
+  lid.height = Math.ceil(lidLogicalH * 2);
+  const lCtx = lid.getContext('2d');
+  if (lCtx) {
+    lCtx.save();
+    lCtx.scale(2, 2);
+    lCtx.translate(lidPadX + w * 0.5, lidPadTop + h * 0.5);
+
+    const lidGrad = lCtx.createLinearGradient(left - 2, top, left + w + 2, top + 9.5);
+    lidGrad.addColorStop(0, '#fae192');
+    lidGrad.addColorStop(0.55, '#e2b54c');
+    lidGrad.addColorStop(1, '#b68222');
+    lCtx.fillStyle = lidGrad;
+    lCtx.beginPath();
+    lCtx.roundRect(left - 2, top - 0.5, w + 4, 9.5, 2.6);
+    lCtx.fill();
+    lCtx.strokeStyle = 'rgba(255, 245, 200, 0.6)';
+    lCtx.lineWidth = 0.85;
+    lCtx.stroke();
+
+    lCtx.fillStyle = '#b91c2e';
+    lCtx.fillRect(-ribW * 0.5, top - 0.5, ribW, 9.5);
+
+    lCtx.fillStyle = '#c42034';
+    lCtx.strokeStyle = '#f8df8c';
+    lCtx.lineWidth = 1.05;
+    for (const dir of [-1, 1]) {
+      lCtx.beginPath();
+      lCtx.moveTo(0, top);
+      lCtx.bezierCurveTo(dir * 6, top - 13, dir * 18, top - 9, dir * 13, top + 0.5);
+      lCtx.closePath();
+      lCtx.fill();
+      lCtx.stroke();
+
+      lCtx.beginPath();
+      lCtx.moveTo(0, top);
+      lCtx.bezierCurveTo(dir * 3.5, top - 9, dir * 10, top - 6, dir * 7.5, top + 0.5);
+      lCtx.closePath();
+      lCtx.fill();
+    }
+    lCtx.fillStyle = '#e53348';
+    lCtx.beginPath();
+    lCtx.arc(0, top - 0.2, 3.6, 0, Math.PI * 2);
+    lCtx.fill();
+    lCtx.stroke();
+    lCtx.restore();
+  }
+
+  const spriteSet: SantaGiftSpriteSet = {
+    bodyBase,
+    bodyOverlay,
+    sheenStrip,
+    lid,
+    bodyPad,
+    bodyLogicalW,
+    bodyLogicalH,
+    sheenW,
+    sheenCenterX,
+    lidPadX,
+    lidPadTop,
+    lidLogicalW,
+    lidLogicalH,
+  };
+  santaGiftSpriteCache.set(key, spriteSet);
+  return spriteSet;
+}
+
+/**
+ * Draws Santa's special extra-large shimmering golden wiggle gift!
+ * - Wiggles & hops curiously every ~3.2 seconds to invite tapping.
+ * - When tapped, its lid pops dramatically open with a warm starlight beam and a smiling
+ *   gingerbread man or Christmas teddy peeking out and waving!
+ */
+function drawSantaSurpriseGift(
+  ctx: CanvasRenderingContext2D,
+  gift: PlacedGift,
+  warmth: number,
+  now: number
+): void {
+  const age = Math.max(0, (now - gift.placedAt) / 1000);
+  const t = now * 0.001;
+  const openAge = gift.openedAt ? now - gift.openedAt : 99999;
+  const isPopped = openAge >= 0 && openAge < 2350;
+
+  // Soft landing bounce when freshly conjured by Santa
+  const landBounce = age < 0.55 ? Math.exp(-age * 6.5) * Math.sin(age * 16) * 0.16 : 0;
+
+  // Periodic curious wiggle every ~3.2 seconds while closed
+  let wiggleRot = 0;
+  let wiggleHop = 0;
+  let lidLift = 0;
+  let lidTilt = 0;
+  let toyPop = 0;
+  let lightBeamAlpha = 0;
+
+  if (isPopped) {
+    if (openAge < 240) {
+      // Energetic spring pop open
+      const p = openAge / 240;
+      const easeOut = 1 - Math.pow(1 - p, 3);
+      lidLift = 27 * easeOut;
+      lidTilt = -0.52 * easeOut;
+      toyPop = Math.min(1, p * 1.15);
+      wiggleHop = -Math.sin(p * Math.PI) * 6.5;
+      lightBeamAlpha = easeOut;
+    } else if (openAge < 1700) {
+      // Joyful open hold with waving toy & hovering lid
+      const holdT = (openAge - 240) * 0.001;
+      lidLift = 27 + Math.sin(holdT * 7) * 1.8;
+      lidTilt = -0.52 + Math.sin(holdT * 5.5) * 0.05;
+      toyPop = 1;
+      lightBeamAlpha = 0.88 + 0.12 * Math.sin(holdT * 10);
+    } else {
+      // Playful settle close
+      const p = (openAge - 1700) / 650;
+      const easeIn = p * p;
+      lidLift = 27 * (1 - easeIn);
+      lidTilt = -0.52 * (1 - easeIn);
+      toyPop = Math.max(0, 1 - p * 1.35);
+      lightBeamAlpha = Math.max(0, 1 - p * 1.4);
+    }
+  } else if (age >= 0.55) {
+    const cycle = (age + 0.9) % 3.2;
+    if (cycle < 0.78) {
+      const wp = cycle / 0.78;
+      const env = Math.sin(wp * Math.PI);
+      wiggleRot = Math.sin(wp * Math.PI * 5) * 0.105 * env;
+      wiggleHop = -Math.abs(Math.sin(wp * Math.PI * 2)) * 4.2 * env;
+      lidLift = Math.max(0, Math.sin(wp * Math.PI * 2)) * 2.4 * env;
+    }
+  }
+
+  const scaleX = 1 + landBounce * 0.75 + (isPopped && openAge < 160 ? 0.08 : 0);
+  const scaleY = 1 - landBounce - (isPopped && openAge < 160 ? 0.06 : 0);
+
+  const { x, y, width: w, height: h } = gift;
+  const left = -w * 0.5;
+  const top = -h * 0.5;
+  const shimmer = 0.55 + 0.45 * Math.sin(t * 3.1 + gift.placedAt * 0.001);
+
+  ctx.save();
+  ctx.translate(x, y + h * 0.5);
+
+  // Soft shadow on snow beneath gift
+  ctx.fillStyle = 'rgba(18, 30, 56, 0.34)';
+  ctx.beginPath();
+  ctx.ellipse(0, 2, w * 0.58 * (1 - Math.abs(wiggleHop) * 0.02), 6.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Luminous golden starlight halo (cached sprite, zero per-frame gradient cost)
+  const sprites = getEffectSprites();
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  const auraR = 44 + shimmer * 6 + (isPopped ? 14 : 0);
+  ctx.globalAlpha = Math.min(1, 0.38 + shimmer * 0.2 + warmth * 0.12 + (isPopped ? 0.25 : 0));
+  ctx.drawImage(sprites.warmGlow, -auraR, -h * 0.5 - auraR, auraR * 2, auraR * 2);
+  ctx.restore();
+
+  ctx.translate(0, wiggleHop);
+  ctx.rotate(wiggleRot);
+  ctx.scale(scaleX, scaleY);
+  ctx.translate(0, -h * 0.5);
+
+  // Warm golden magic beam streaming out of the open box
+  if (lightBeamAlpha > 0.02) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    const beamGrad = ctx.createLinearGradient(0, top + 6, 0, top - 62);
+    beamGrad.addColorStop(0, `rgba(255, 240, 170, ${(lightBeamAlpha * 0.65).toFixed(3)})`);
+    beamGrad.addColorStop(0.6, `rgba(255, 224, 128, ${(lightBeamAlpha * 0.25).toFixed(3)})`);
+    beamGrad.addColorStop(1, 'rgba(255, 220, 120, 0)');
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(left + 4, top + 7);
+    ctx.lineTo(left - 18, top - 62);
+    ctx.lineTo(left + w + 18, top - 62);
+    ctx.lineTo(left + w - 4, top + 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Peeking cute surprise toy (Gingerbread man or Christmas Teddy!) emerging from the open box
+  if (toyPop > 0.02) {
+    ctx.save();
+    // Clip slightly above box opening so the figure smoothly rises from inside
+    ctx.beginPath();
+    ctx.rect(left - 24, top - 70, w + 48, 78);
+    ctx.clip();
+
+    const riseY = top + 18 - toyPop * 25;
+    const wave = Math.sin(t * 16) * 0.35;
+    ctx.translate(0, riseY);
+    ctx.rotate(Math.sin(t * 7.5) * 0.06);
+
+    if (gift.surpriseToy === 'teddy') {
+      // Cute Christmas Teddy Bear with tiny Santa hat
+      ctx.fillStyle = '#a86b3a';
+      ctx.beginPath();
+      ctx.arc(-8.5, -10.5, 4.4, 0, Math.PI * 2);
+      ctx.arc(8.5, -10.5, 4.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#dfb182';
+      ctx.beginPath();
+      ctx.arc(-8.5, -10.5, 2.3, 0, Math.PI * 2);
+      ctx.arc(8.5, -10.5, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Teddy body & waving paws
+      ctx.fillStyle = '#a86b3a';
+      ctx.beginPath();
+      ctx.ellipse(0, 7, 10.5, 9.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      for (const dir of [-1, 1]) {
+        ctx.save();
+        ctx.translate(dir * 9.5, 3);
+        ctx.rotate(dir * (-0.55 + wave));
+        ctx.fillStyle = '#9a5f31';
+        ctx.beginPath();
+        ctx.ellipse(dir * 3.5, -2, 4.6, 3.1, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Teddy head & cream snout
+      ctx.fillStyle = '#b47440';
+      ctx.beginPath();
+      ctx.arc(0, -3.5, 9.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#edd1ad';
+      ctx.beginPath();
+      ctx.ellipse(0, -1, 4.8, 3.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Eyes & button nose
+      ctx.fillStyle = '#1f1610';
+      ctx.beginPath();
+      ctx.arc(-3.6, -5.2, 1.35, 0, Math.PI * 2);
+      ctx.arc(3.6, -5.2, 1.35, 0, Math.PI * 2);
+      ctx.ellipse(0, -2, 2.1, 1.45, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Tiny Santa hat on Teddy
+      ctx.fillStyle = '#c81f2f';
+      ctx.beginPath();
+      ctx.moveTo(-6.5, -11.5);
+      ctx.quadraticCurveTo(0, -22, 9, -15.5);
+      ctx.lineTo(6, -11.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fff9f0';
+      ctx.beginPath();
+      ctx.roundRect(-7.5, -13, 14.5, 3.2, 1.6);
+      ctx.arc(9.4, -15.5, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Cute smiling Lebkuchenmann (Gingerbread Man) with icing & red bow tie
+      ctx.fillStyle = '#b8682b';
+      ctx.strokeStyle = '#7e3f14';
+      ctx.lineWidth = 0.9;
+      // Torso
+      ctx.beginPath();
+      ctx.roundRect(-9.5, 1, 19, 15, 7);
+      ctx.fill();
+      ctx.stroke();
+      // Waving gingerbread arms
+      for (const dir of [-1, 1]) {
+        ctx.save();
+        ctx.translate(dir * 8.5, 4);
+        ctx.rotate(dir * (-0.5 + wave));
+        ctx.fillStyle = '#b8682b';
+        ctx.beginPath();
+        ctx.roundRect(dir > 0 ? -1 : -8.5, -2.6, 9.5, 5.2, 2.6);
+        ctx.fill();
+        ctx.stroke();
+        // White icing wrist squiggle
+        ctx.strokeStyle = '#fff9ee';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(dir * 6, -2);
+        ctx.lineTo(dir * 6, 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      // Head
+      ctx.fillStyle = '#c27031';
+      ctx.strokeStyle = '#7e3f14';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.arc(0, -5.5, 8.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // White icing eyes, rosy cheeks & big smile
+      ctx.fillStyle = '#fffaf0';
+      ctx.beginPath();
+      ctx.arc(-3.2, -7.2, 1.45, 0, Math.PI * 2);
+      ctx.arc(3.2, -7.2, 1.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1f1712';
+      ctx.beginPath();
+      ctx.arc(-3.1, -7.2, 0.75, 0, Math.PI * 2);
+      ctx.arc(3.1, -7.2, 0.75, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(235, 102, 108, 0.65)';
+      ctx.beginPath();
+      ctx.arc(-5.4, -4.6, 1.6, 0, Math.PI * 2);
+      ctx.arc(5.4, -4.6, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fffaf0';
+      ctx.lineWidth = 1.45;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, -5.2, 4.1, 0.16 * Math.PI, 0.84 * Math.PI);
+      ctx.stroke();
+      // Festive crimson bow tie + green candy button
+      ctx.fillStyle = '#d12034';
+      ctx.beginPath();
+      ctx.moveTo(0, 2.5);
+      ctx.lineTo(-4.8, 0.3);
+      ctx.lineTo(-4.8, 4.7);
+      ctx.closePath();
+      ctx.moveTo(0, 2.5);
+      ctx.lineTo(4.8, 0.3);
+      ctx.lineTo(4.8, 4.7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#2da854';
+      ctx.beginPath();
+      ctx.arc(0, 8.5, 1.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Dark inner box rim visible when lid lifts
+  if (lidLift > 1) {
+    ctx.fillStyle = '#53320d';
+    ctx.beginPath();
+    ctx.roundRect(left + 1, top + 5, w - 2, 5, 1.5);
+    ctx.fill();
+  }
+
+  // Main shimmering antique-gold satin box body + traveling sheen + ribbons (pre-baked 2x sprites)
+  const giftSprites = getSantaGiftSprites(w, h);
+  ctx.drawImage(
+    giftSprites.bodyBase,
+    left - giftSprites.bodyPad,
+    top - giftSprites.bodyPad,
+    giftSprites.bodyLogicalW,
+    giftSprites.bodyLogicalH
+  );
+
+  // Traveling satin sheen highlight clipped to body (zero per-frame gradient allocation)
+  const sheenX = left + (((t * 0.35) % 1.8) - 0.4) * w;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(left, top + 6, w, h - 6, 3.5);
+  ctx.clip();
+  ctx.drawImage(
+    giftSprites.sheenStrip,
+    sheenX - giftSprites.sheenCenterX,
+    top,
+    giftSprites.sheenW,
+    h
+  );
+  ctx.restore();
+
+  // Embossed ivory-gold stars, gold border trim & royal-crimson velvet ribbons
+  ctx.drawImage(
+    giftSprites.bodyOverlay,
+    left - giftSprites.bodyPad,
+    top - giftSprites.bodyPad,
+    giftSprites.bodyLogicalW,
+    giftSprites.bodyLogicalH
+  );
+
+  // Detached lid & lush double-loop bow (lifts & tilts open when popped!)
+  ctx.save();
+  ctx.translate(left - 1, top + 4 - lidLift);
+  ctx.rotate(lidTilt);
+  ctx.translate(-(left - 1), -(top + 4));
+  ctx.drawImage(
+    giftSprites.lid,
+    left - giftSprites.lidPadX,
+    top - giftSprites.lidPadTop,
+    giftSprites.lidLogicalW,
+    giftSprites.lidLogicalH
+  );
+  ctx.restore();
+
+  // Twinkling star glints around the gift inviting a tap
+  const glintA = Math.max(0, Math.sin(t * 4.2 + gift.placedAt * 0.002));
+  const glintB = Math.max(0, Math.sin(t * 4.2 + 2.1 + gift.placedAt * 0.002));
+  if (glintA > 0.15) {
+    drawFourPointGlint(ctx, left + 2, top - 4 - lidLift * 0.4, 5.2 * glintA, `rgba(255, 248, 210, ${glintA.toFixed(3)})`);
+  }
+  if (glintB > 0.15) {
+    drawFourPointGlint(ctx, left + w - 2, top + 4, 4.4 * glintB, `rgba(255, 238, 170, ${glintB.toFixed(3)})`);
+  }
+
+  ctx.restore();
+}
+
 function drawSpecialGreetingGift(
   ctx: CanvasRenderingContext2D,
   warmth: number,
@@ -2777,7 +3521,21 @@ function drawEffectParticles(
     const progress = (now - p.bornAt) / p.lifeMs;
     const alpha = Math.max(0, 1 - progress);
 
-    if (p.kind === 'sparkle') {
+    if (p.kind === 'star') {
+      const twinkle = 0.72 + 0.28 * Math.sin(now * 0.022 + p.bornAt);
+      const sz = p.radius * (1.12 - progress * 0.38);
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, alpha * 1.15) * twinkle;
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rotation ?? 0);
+      ctx.fillStyle = p.color;
+      drawMiniStar(ctx, 0, 0, sz);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(0.7, sz * 0.24), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else if (p.kind === 'sparkle') {
       ctx.save();
       ctx.globalAlpha = alpha;
       drawFourPointGlint(ctx, p.x, p.y, p.radius * (1.2 - progress * 0.4), p.color);

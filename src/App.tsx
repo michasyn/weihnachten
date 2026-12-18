@@ -14,6 +14,7 @@ import {
   clientToStage,
   computeStageTransform,
   createAmbientState,
+  dismissSnowballSnowman,
   dismissWavingSanta,
   exportSceneToPngBlob,
   getMoonScreenMetrics,
@@ -25,16 +26,19 @@ import {
   scheduleAutoSantaVisit,
   spawnCandleSmoke,
   spawnSparkles,
+  spawnStarRainFountain,
   StageTransform,
   startBulldozerResetAnimation,
   startEmptyTreeShake,
   startTreeFireRescue,
   stepAmbient,
+  summonSnowballSnowman,
   triggerAngelVeil,
   triggerMeteorShower,
   triggerSleighFlyby,
   triggerWavingSanta,
   tryCatchShootingStarAtPoint,
+  tryTapSnowballSnowman,
   tryTapWavingSanta,
 } from './scene/christmasRenderer';
 import { ParallaxController } from './scene/parallaxController';
@@ -48,6 +52,14 @@ import {
   SPECIAL_GIFT,
   STAR_POS,
 } from './scene/treeData';
+import { SecretsModal } from './components/SecretsModal';
+import { buildMagicTreeDecorations } from './scene/magicTreePresets';
+import {
+  CHRISTMAS_SECRETS,
+  loadDiscoveredSecrets,
+  saveDiscoveredSecrets,
+  SecretId,
+} from './secrets';
 import {
   BaublePaletteId,
   DecorationTool,
@@ -56,7 +68,7 @@ import {
   PlacedGift,
   PlacedOrnament,
   SceneState,
-  UndoEntry,
+  SkyMode,
 } from './types';
 
 const SHOOTING_STAR_WISHES = [
@@ -91,7 +103,7 @@ function createInitialScene(): SceneState {
     garlandStyle: 0,
     garlandChangedAt: 0,
     greetingOpened: false,
-    heavySnow: false,
+    skyMode: 'light-snow',
     moonFlashAt: 0,
   };
 }
@@ -102,7 +114,7 @@ function hasAnyResettableItems(s: SceneState): boolean {
     s.gifts.length > 0 ||
     s.garlandStyle > 0 ||
     s.starLit ||
-    s.heavySnow ||
+    s.skyMode !== 'light-snow' ||
     s.candles.some((c) => c.lit)
   );
 }
@@ -121,7 +133,11 @@ export default function App() {
   const [letterOpen, setLetterOpen] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [installModalOpen, setInstallModalOpen] = useState(false);
+  const [secretsModalOpen, setSecretsModalOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [discoveredSecrets, setDiscoveredSecrets] = useState<SecretId[]>(() =>
+    loadDiscoveredSecrets()
+  );
   const {
     isInstallable,
     isInstalled,
@@ -135,6 +151,9 @@ export default function App() {
     Boolean(getNativeFullscreenElement())
   );
   const [immersiveFallback, setImmersiveFallback] = useState(false);
+  const [isLandscape, setIsLandscape] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth > window.innerHeight : false
+  );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [festiveBanner, setFestiveBanner] = useState<{ id: number; message: string } | null>(null);
 
@@ -142,7 +161,6 @@ export default function App() {
   const [baublePalette, setBaublePalette] = useState<BaublePaletteId>('mix');
   const [natureVariant, setNatureVariant] = useState<NatureVariant>('pinecone');
   const [scene, setScene] = useState<SceneState>(createInitialScene);
-  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
 
   // Mirror latest scene & UI state into refs for zero-overhead Canvas & shake callbacks
   const sceneRef = useRef<SceneState>(scene);
@@ -155,12 +173,15 @@ export default function App() {
   shareModalOpenRef.current = shareModalOpen;
   const installModalOpenRef = useRef<boolean>(installModalOpen);
   installModalOpenRef.current = installModalOpen;
+  const secretsModalOpenRef = useRef<boolean>(secretsModalOpen);
+  secretsModalOpenRef.current = secretsModalOpen;
   const menuOpenRef = useRef<boolean>(menuOpen);
   menuOpenRef.current = menuOpen;
   const immersiveFallbackRef = useRef<boolean>(immersiveFallback);
   immersiveFallbackRef.current = immersiveFallback;
   const bottomReserveRef = useRef<number>(84);
   const resizeCanvasRef = useRef<(() => void) | null>(null);
+  const wakeCanvasRef = useRef<(() => void) | null>(null);
   const handleShakeRef = useRef<() => void>(() => {});
 
   // Track festive discovery secrets so each unfolds cleanly at the right moment
@@ -168,12 +189,23 @@ export default function App() {
   const angelChoirSecretRef = useRef(false);
   const sleighSecretRef = useRef(false);
   const santaGiftMilestoneRef = useRef(false);
+  const magicTreeThemeRef = useRef(0);
+  const suppressSecretsFromAutoDecorRef = useRef(false);
   const wishIndexRef = useRef(0);
   const candleLightTimestampsRef = useRef<number[]>([]);
   const resetAfterFireRef = useRef<() => void>(() => {});
 
+  const discoverSecret = useCallback((id: SecretId) => {
+    setDiscoveredSecrets((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id];
+      saveDiscoveredSecrets(next);
+      return next;
+    });
+  }, []);
+
   const toastTimerRef = useRef<number | null>(null);
-  const showToast = useCallback((message: string) => {
+  const showToast = useCallback((message: string, durationMs = 2400) => {
     setToastMessage(message);
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
@@ -181,7 +213,7 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => {
       setToastMessage(null);
       toastTimerRef.current = null;
-    }, 2400);
+    }, durationMs);
   }, []);
 
   const bannerTimerRef = useRef<number | null>(null);
@@ -219,6 +251,8 @@ export default function App() {
   // Watch scene state for the 3 festive discovery secrets (all lights, 3 angels, full tree)
   useEffect(() => {
     if (!started || !ambientRef.current) return;
+    const fromMagicTree = suppressSecretsFromAutoDecorRef.current;
+    suppressSecretsFromAutoDecorRef.current = false;
     const now = performance.now();
 
     // 1. All 12 candles + treetop star lit -> festive meteor shower + aurora glow
@@ -227,12 +261,15 @@ export default function App() {
     let finaleTimer: number | null = null;
     if (allLit && !allLightsSecretRef.current) {
       allLightsSecretRef.current = true;
-      triggerMeteorShower(ambientRef.current.magic, now);
-      spawnSparkles(ambientRef.current, STAR_POS.x, STAR_POS.y, 20, now, '#fff4bf');
-      finaleTimer = window.setTimeout(() => {
-        soundEngine.playAllLightsFinale();
-      }, 180);
-      showFestiveBanner('Heiligabend-Glanz – alle Lichter erstrahlen!');
+      if (!fromMagicTree) {
+        discoverSecret('all-lights');
+        triggerMeteorShower(ambientRef.current.magic, now);
+        spawnSparkles(ambientRef.current, STAR_POS.x, STAR_POS.y, 20, now, '#fff4bf');
+        finaleTimer = window.setTimeout(() => {
+          soundEngine.playAllLightsFinale();
+        }, 180);
+        showFestiveBanner('Heiligabend-Glanz – alle Lichter erstrahlen!');
+      }
     } else if (litCount < scene.candles.length - 1) {
       allLightsSecretRef.current = false;
     }
@@ -241,8 +278,11 @@ export default function App() {
     const angelCount = scene.ornaments.reduce((acc, o) => acc + (o.kind === 'angel' ? 1 : 0), 0);
     if (angelCount >= 3 && !angelChoirSecretRef.current) {
       angelChoirSecretRef.current = true;
-      triggerAngelVeil(ambientRef.current.magic, now);
-      showFestiveBanner('Ein himmlischer Engelschor erklingt!');
+      if (!fromMagicTree) {
+        discoverSecret('angel-choir');
+        triggerAngelVeil(ambientRef.current.magic, now);
+        showFestiveBanner('Ein himmlischer Engelschor erklingt!');
+      }
     } else if (angelCount < 3) {
       angelChoirSecretRef.current = false;
     }
@@ -268,10 +308,13 @@ export default function App() {
     let sleighTriggeredNow = false;
     if (isFullyDecorated && !sleighSecretRef.current) {
       sleighSecretRef.current = true;
-      sleighTriggeredNow = true;
-      triggerSleighFlyby(ambientRef.current.magic, now);
-      soundEngine.playSleighFlyby();
-      showFestiveBanner('Schau zum Mond – der Weihnachtsschlitten fliegt vorbei!');
+      if (!fromMagicTree) {
+        discoverSecret('sleigh-flyby');
+        sleighTriggeredNow = true;
+        triggerSleighFlyby(ambientRef.current.magic, now);
+        soundEngine.playSleighFlyby();
+        showFestiveBanner('Schau zum Mond – der Weihnachtsschlitten fliegt vorbei!');
+      }
     }
 
     // 4. Third gift placed under the tree -> Waving Santa peeks in from bottom-left with "Ho ho ho!"
@@ -301,7 +344,7 @@ export default function App() {
         window.clearTimeout(finaleTimer);
       }
     };
-  }, [scene, started, showFestiveBanner]);
+  }, [scene, started, showFestiveBanner, discoverSecret]);
 
   // Occasional surprise visits from Waving Santa while decorating (never during modals or reset)
   useEffect(() => {
@@ -312,6 +355,7 @@ export default function App() {
         letterOpenRef.current ||
         shareModalOpenRef.current ||
         installModalOpenRef.current ||
+        secretsModalOpenRef.current ||
         menuOpenRef.current
       ) {
         return;
@@ -364,32 +408,60 @@ export default function App() {
     parallaxRef.current = parallaxController;
 
     const MIN_FRAME_MS = prefersReducedMotion ? 100 : 30;
+    const MODAL_FRAME_MS = prefersReducedMotion ? 120 : 90;
     let rafId = 0;
     let lastRenderTime = 0;
     let needsImmediateRender = true;
+    wakeCanvasRef.current = () => {
+      needsImmediateRender = true;
+    };
+
+    const orientationTimers: number[] = [];
 
     const resizeCanvas = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const width = window.innerWidth;
       const height = window.innerHeight;
+      const landscape = width > height;
+      setIsLandscape((prev) => (prev === landscape ? prev : landscape));
+
       canvas.width = Math.max(1, Math.floor(width * dpr));
       canvas.height = Math.max(1, Math.floor(height * dpr));
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // Reserve bottom space for the slim decoration bar on portrait & desktop
-      const bottomReserve = immersiveFallbackRef.current ? 16 : height < 660 ? 74 : 84;
+      // Portrait reserves bottom space for horizontal toolbar; Landscape places toolbar vertically on the right
+      const bottomReserve =
+        immersiveFallbackRef.current || landscape ? 14 : height < 660 ? 74 : 84;
+      const rightReserve =
+        immersiveFallbackRef.current || !landscape ? 0 : height < 520 ? 58 : 70;
       bottomReserveRef.current = bottomReserve;
       const topReserve = 14;
-      transformRef.current = computeStageTransform(width, height, bottomReserve, topReserve);
+      transformRef.current = computeStageTransform(
+        width,
+        height,
+        bottomReserve,
+        topReserve,
+        rightReserve
+      );
       needsImmediateRender = true;
+    };
+
+    const handleOrientationResize = () => {
+      resizeCanvas();
+      for (const delay of [120, 320]) {
+        const id = window.setTimeout(resizeCanvas, delay);
+        orientationTimers.push(id);
+      }
     };
 
     resizeCanvasRef.current = resizeCanvas;
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
-    window.addEventListener('orientationchange', resizeCanvas);
+    window.addEventListener('orientationchange', handleOrientationResize);
+    window.visualViewport?.addEventListener('resize', resizeCanvas);
+    window.screen?.orientation?.addEventListener?.('change', handleOrientationResize);
 
     const frame = () => {
       if (document.hidden) {
@@ -398,7 +470,13 @@ export default function App() {
       }
 
       const now = performance.now();
-      if (!needsImmediateRender && now - lastRenderTime < MIN_FRAME_MS) {
+      const modalCovering =
+        letterOpenRef.current ||
+        shareModalOpenRef.current ||
+        installModalOpenRef.current ||
+        secretsModalOpenRef.current;
+      const targetFrameMs = modalCovering ? MODAL_FRAME_MS : MIN_FRAME_MS;
+      if (!needsImmediateRender && now - lastRenderTime < targetFrameMs) {
         rafId = window.requestAnimationFrame(frame);
         return;
       }
@@ -431,6 +509,9 @@ export default function App() {
       }
       if (fireEvents.shouldPlayAngelMagic) {
         soundEngine.playAngelTreeRestoreMagic();
+      }
+      if (fireEvents.snowballSplats > 0) {
+        soundEngine.playSnowballSplat();
       }
       renderChristmasScene(
         ctx,
@@ -470,14 +551,27 @@ export default function App() {
       if (rafId !== 0) {
         window.cancelAnimationFrame(rafId);
       }
+      for (const id of orientationTimers) {
+        window.clearTimeout(id);
+      }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', resizeCanvas);
-      window.removeEventListener('orientationchange', resizeCanvas);
+      window.removeEventListener('orientationchange', handleOrientationResize);
+      window.visualViewport?.removeEventListener('resize', resizeCanvas);
+      window.screen?.orientation?.removeEventListener?.('change', handleOrientationResize);
       resizeCanvasRef.current = null;
+      wakeCanvasRef.current = null;
       parallaxController.dispose();
       parallaxRef.current = null;
     };
   }, []);
+
+  // Immediately resume full frame-rate render when a covering modal closes
+  useEffect(() => {
+    if (!letterOpen && !shareModalOpen && !installModalOpen && !secretsModalOpen) {
+      wakeCanvasRef.current?.();
+    }
+  }, [letterOpen, shareModalOpen, installModalOpen, secretsModalOpen]);
 
   // Keep fullscreen state synced with native browser transitions & Escape in fallback mode
   useEffect(() => {
@@ -583,9 +677,9 @@ export default function App() {
       garlandStyle: nextStyle,
       garlandChangedAt: now,
     }));
-    setUndoStack((prev) => [...prev, { type: 'garland', previousStyle: prevStyle }]);
     if (nextStyle === 2) {
       soundEngine.playMehrLametta();
+      discoverSecret('mehr-lametta');
     } else {
       soundEngine.playGarlandCycle(nextStyle > 0);
     }
@@ -593,35 +687,51 @@ export default function App() {
     if (nextStyle > 0 && ambientRef.current) {
       spawnSparkles(ambientRef.current, 200, 315, 10, now, '#ffe9a8');
     }
+  }, [discoverSecret]);
+
+  const handleOpenLetterFromMenu = useCallback(() => {
+    soundEngine.playOpenLetter();
+    setScene((prev) => ({ ...prev, greetingOpened: true }));
+    setLetterOpen(true);
   }, []);
 
-  const handleUndo = useCallback(() => {
-    setUndoStack((prevStack) => {
-      if (prevStack.length === 0) return prevStack;
-      const last = prevStack[prevStack.length - 1];
-      const nextStack = prevStack.slice(0, -1);
+  const handleMagicTree = useCallback(() => {
+    const ambient = ambientRef.current;
+    if (ambient && (isResetAnimationActive(ambient) || isFireRescueSequenceActive(ambient))) {
+      return;
+    }
 
-      if (last.type === 'ornament') {
-        setScene((prev) => ({
-          ...prev,
-          ornaments: prev.ornaments.filter((o) => o.id !== last.id),
-        }));
-      } else if (last.type === 'gift') {
-        setScene((prev) => ({
-          ...prev,
-          gifts: prev.gifts.filter((g) => g.id !== last.id),
-        }));
-      } else if (last.type === 'garland') {
-        setScene((prev) => ({
-          ...prev,
-          garlandStyle: last.previousStyle,
-          garlandChangedAt: performance.now(),
-        }));
-      }
+    const now = performance.now();
+    const presetIndex = magicTreeThemeRef.current;
+    magicTreeThemeRef.current += 1;
+    const preset = buildMagicTreeDecorations(now, presetIndex);
 
-      return nextStack;
-    });
-  }, []);
+    suppressSecretsFromAutoDecorRef.current = true;
+    candleLightTimestampsRef.current = [];
+
+    setScene((prev) => ({
+      ...prev,
+      candles: prev.candles.map((c, idx) => ({
+        ...c,
+        lit: true,
+        changedAt: now + idx * 35,
+      })),
+      starLit: true,
+      starChangedAt: now,
+      ornaments: preset.ornaments,
+      gifts: preset.gifts,
+      garlandStyle: preset.garlandStyle,
+      garlandChangedAt: now,
+    }));
+
+    soundEngine.playGarlandCycle(true);
+    if (ambient) {
+      spawnSparkles(ambient, STAR_POS.x, STAR_POS.y, 16, now, '#fff2b8');
+      spawnSparkles(ambient, 200, 290, 14, now + 120, '#ffe79e');
+      spawnSparkles(ambient, 200, 440, 14, now + 240, '#ffe9a8');
+    }
+    showToast(`Zauberbaum: „${preset.styleLabel}“`, 2800);
+  }, [showToast]);
 
   const handleAnimatedReset = useCallback(() => {
     const ambient = ambientRef.current;
@@ -638,10 +748,15 @@ export default function App() {
       now
     );
 
+    soundEngine.stopGrandAngelChoir(450);
     soundEngine.playTreeShake(hadOrnamentsOrGarland);
     if (hasBulldozer) {
       soundEngine.playBulldozerDrive(delaySec, driveDurationSec);
     }
+
+    const nextSecrets: SecretId[] = hasBulldozer ? ['shake-bulldozer'] : [];
+    setDiscoveredSecrets(nextSecrets);
+    saveDiscoveredSecrets(nextSecrets);
 
     setScene((prev) => ({
       ...prev,
@@ -652,9 +767,8 @@ export default function App() {
       gifts: [],
       garlandStyle: 0,
       garlandChangedAt: now,
-      heavySnow: false,
+      skyMode: 'light-snow',
     }));
-    setUndoStack([]);
     candleLightTimestampsRef.current = [];
     allLightsSecretRef.current = false;
     angelChoirSecretRef.current = false;
@@ -665,6 +779,7 @@ export default function App() {
       santaDelayTimerRef.current = null;
     }
     dismissWavingSanta(ambient, now);
+    dismissSnowballSnowman(ambient, now);
     ambient.magic.auroraSurgeUntil = 0;
     if (bannerTimerRef.current !== null) {
       window.clearTimeout(bannerTimerRef.current);
@@ -674,8 +789,22 @@ export default function App() {
     showToast(hasBulldozer ? 'Weihnachtsbaum wird abgeräumt' : 'Weihnachtsbaum zurückgesetzt');
   }, [showToast]);
 
+  const handleTrashReset = useCallback(() => {
+    if (!hasAnyResettableItems(sceneRef.current)) return;
+    soundEngine.playWoodReject();
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate([45, 65, 45]);
+      } catch {
+        // Ignore vibration errors on restricted devices
+      }
+    }
+    showToast('Schüttle dein Handy oder den Mauszeiger zum Abschmücken!', 3600);
+  }, [showToast]);
+
   const handleResetAfterFire = useCallback(() => {
     const now = performance.now();
+    soundEngine.stopGrandAngelChoir(450);
     setScene((prev) => ({
       ...prev,
       candles: prev.candles.map((c) => (c.lit ? { ...c, lit: false, changedAt: now } : c)),
@@ -685,9 +814,8 @@ export default function App() {
       gifts: [],
       garlandStyle: 0,
       garlandChangedAt: now,
-      heavySnow: false,
+      skyMode: 'light-snow',
     }));
-    setUndoStack([]);
     candleLightTimestampsRef.current = [];
     allLightsSecretRef.current = false;
     angelChoirSecretRef.current = false;
@@ -698,6 +826,7 @@ export default function App() {
       santaDelayTimerRef.current = null;
     }
     if (ambientRef.current) {
+      dismissSnowballSnowman(ambientRef.current, now);
       ambientRef.current.magic.auroraSurgeUntil = 0;
     }
     if (bannerTimerRef.current !== null) {
@@ -715,6 +844,7 @@ export default function App() {
       letterOpenRef.current ||
       shareModalOpenRef.current ||
       installModalOpenRef.current ||
+      secretsModalOpenRef.current ||
       menuOpenRef.current
     ) {
       return;
@@ -735,7 +865,16 @@ export default function App() {
 
   const handleCanvasPointerDown = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
-      if (!started || letterOpen || shareModalOpen || installModalOpen || menuOpen) return;
+      if (
+        !started ||
+        letterOpen ||
+        shareModalOpen ||
+        installModalOpen ||
+        secretsModalOpen ||
+        menuOpen
+      ) {
+        return;
+      }
       if (ambientRef.current && isFireRescueSequenceActive(ambientRef.current)) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
@@ -768,15 +907,18 @@ export default function App() {
 
           if (santaTap.retriggeredLaugh) {
             soundEngine.playSantaLaugh();
+            discoverSecret('santa-laugh');
 
-            // Gift a festive bonus present into the snow under the tree (up to 12 gifts)
-            if (currentScene.gifts.length < 12) {
-              const targetX = 82 + Math.random() * 236;
-              const targetY = 562 + Math.random() * 68;
+            const existingSantaGifts = currentScene.gifts.filter((g) => g.isSantaSurprise);
+
+            // Conjure Santa's extra-large animated golden wiggle gift prominently beside the tree
+            if (existingSantaGifts.length < 2 && currentScene.gifts.length < 14) {
+              const firstSide = existingSantaGifts.length === 0 ? 1 : existingSantaGifts[0].x > 200 ? -1 : 1;
+              const targetX = 200 + firstSide * (84 + Math.random() * 26);
+              const targetY = 582 + Math.random() * 34;
               const pos = clampGiftPosition(targetX, targetY);
-              const style = GIFT_STYLES[Math.floor(Math.random() * GIFT_STYLES.length)];
-              const width = 30 + Math.random() * 14;
-              const height = 26 + Math.random() * 12;
+              const width = 52;
+              const height = 44;
               const id = `santa-gift-${now}-${Math.random().toString(36).slice(2, 7)}`;
 
               const bonusGift: PlacedGift = {
@@ -785,23 +927,31 @@ export default function App() {
                 y: pos.y,
                 width,
                 height,
-                boxColor: style.boxColor,
-                ribbonColor: style.ribbonColor,
-                pattern: style.pattern,
+                boxColor: '#dfb147',
+                ribbonColor: '#b91c2e',
+                pattern: 'stars',
                 placedAt: now,
+                isSantaSurprise: true,
+                surpriseToy: existingSantaGifts.length % 2 === 0 ? 'gingerbread' : 'teddy',
               };
 
               setScene((prev) => ({
                 ...prev,
                 gifts: [...prev.gifts, bonusGift],
               }));
-              setUndoStack((prev) => [...prev, { type: 'gift', id }]);
-              spawnSparkles(ambientRef.current, pos.x, pos.y - height * 0.4, 14, now, '#fff1b5');
-              showToast('Ho ho ho! Ein Bonus-Geschenk vom Weihnachtsmann!');
+              spawnSparkles(ambientRef.current, pos.x, pos.y - height * 0.45, 18, now, '#fff1b5');
+              showToast('Ho ho ho! Ein magisches Wackel-Geschenk – tipp es mal an!', 3400);
             } else {
               showToast('Ho ho ho! Frohe Weihnachten!');
             }
           }
+          return;
+        }
+
+        // 0a. Priority: Tap the cheeky snowman -> throws a snowball straight toward the screen!
+        if (tryTapSnowballSnowman(ambientRef.current, x, y, transformRef.current, now)) {
+          soundEngine.playSnowballThrow();
+          discoverSecret('snowball-snowman');
           return;
         }
       }
@@ -816,6 +966,7 @@ export default function App() {
           now
         );
         if (caughtStar) {
+          discoverSecret('shooting-star');
           soundEngine.playShootingStarWish();
           const wish = SHOOTING_STAR_WISHES[wishIndexRef.current % SHOOTING_STAR_WISHES.length];
           wishIndexRef.current += 1;
@@ -824,16 +975,31 @@ export default function App() {
         }
       }
 
-      // 0b. Priority: Crescent Moon Snowfall Toggle (works even while a decoration tool is active)
+      // 0b. Priority: Crescent Moon 3-Stage Sky Cycle: Leichter Schnee -> Intensiver Schnee -> Polarlicht
       const moon = getMoonScreenMetrics(transformRef.current, ambientRef.current?.parallax);
       if (Math.hypot(localX - moon.x, localY - moon.y) <= moon.hitRadius) {
-        const nextHeavySnow = !currentScene.heavySnow;
+        const nextSkyMode: SkyMode =
+          currentScene.skyMode === 'light-snow'
+            ? 'heavy-snow'
+            : currentScene.skyMode === 'heavy-snow'
+              ? 'aurora'
+              : 'light-snow';
+
         setScene((prev) => ({
           ...prev,
-          heavySnow: nextHeavySnow,
+          skyMode: nextSkyMode,
           moonFlashAt: now,
         }));
-        soundEngine.playMoonSnowToggle(nextHeavySnow);
+        soundEngine.playMoonSnowToggle(nextSkyMode);
+        if (nextSkyMode === 'aurora') {
+          discoverSecret('moon-aurora');
+          showToast('Polarlicht am Nachthimmel');
+        } else if (nextSkyMode === 'heavy-snow') {
+          showToast('Intensiver Schneefall');
+        } else {
+          showToast('Leichter Schneefall');
+        }
+
         if (ambientRef.current) {
           const moonStagePos = clientToStage(
             rect.left + moon.x,
@@ -846,9 +1012,9 @@ export default function App() {
             ambientRef.current,
             moonStagePos.x,
             moonStagePos.y,
-            nextHeavySnow ? 16 : 10,
+            nextSkyMode === 'light-snow' ? 10 : 16,
             now,
-            '#c8f4ff'
+            nextSkyMode === 'aurora' ? '#8fffe0' : '#c8f4ff'
           );
         }
         return;
@@ -868,6 +1034,37 @@ export default function App() {
         setScene((prev) => ({ ...prev, greetingOpened: true }));
         setLetterOpen(true);
         return;
+      }
+
+      // 1b. Priority: Tap Santa's living golden wiggle gift -> pops open lid, peeking toy & spraying star rain!
+      for (let i = currentScene.gifts.length - 1; i >= 0; i--) {
+        const g = currentScene.gifts[i];
+        if (!g.isSantaSurprise) continue;
+        if (
+          Math.abs(x - g.x) <= g.width * 0.5 + 14 &&
+          Math.abs(y - g.y) <= g.height * 0.5 + 14
+        ) {
+          if (!g.openedAt || now - g.openedAt > 650) {
+            const toy: 'gingerbread' | 'teddy' = g.surpriseToy ?? 'gingerbread';
+            setScene((prev) => ({
+              ...prev,
+              gifts: prev.gifts.map((item) =>
+                item.id === g.id ? { ...item, openedAt: now, surpriseToy: toy } : item
+              ),
+            }));
+            soundEngine.playSantaGiftPop();
+            if (ambientRef.current) {
+              spawnStarRainFountain(ambientRef.current, g.x, g.y - g.height * 0.42, now);
+            }
+            showToast(
+              toy === 'gingerbread'
+                ? 'Überraschung! Sternenregen vom Lebkuchenmann!'
+                : 'Überraschung! Sternenregen vom Weihnachts-Teddy!',
+              2800
+            );
+          }
+          return;
+        }
       }
 
       // 2. Priority: Treetop Star
@@ -927,6 +1124,8 @@ export default function App() {
           ) {
             candleLightTimestampsRef.current = [];
             if (startTreeFireRescue(ambientRef.current, transformRef.current, now)) {
+              discoverSecret('tree-fire');
+              soundEngine.stopGrandAngelChoir(380);
               soundEngine.playTreeFireIgnite();
               showToast('Oh nein! Zu schnell angezündet – der Baum brennt!');
             }
@@ -938,6 +1137,25 @@ export default function App() {
           }
         }
         return;
+      }
+
+      // 3b. Priority: Tap in the snow meadow to the left of the tree -> summon the cheeky snowman!
+      if (
+        activeTool !== 'gift' &&
+        ambientRef.current &&
+        x >= -24 &&
+        x <= 148 &&
+        y >= 515 &&
+        y <= 655 &&
+        !resolveTreeDecorationPoint(x, y)
+      ) {
+        const summoned = summonSnowballSnowman(ambientRef.current, now);
+        if (summoned) {
+          soundEngine.playSnowmanPop();
+          spawnSparkles(ambientRef.current, 72, 524, 14, now, '#d8f3ff');
+          showToast('Huch! Ein frecher Schneemann schaut hervor!');
+          return;
+        }
       }
 
       // 4. Active tree ornament placement mode (bauble, nature, angel, bow)
@@ -1043,7 +1261,6 @@ export default function App() {
           ...prev,
           ornaments: [...prev.ornaments, newOrnament],
         }));
-        setUndoStack((prev) => [...prev, { type: 'ornament', id }]);
 
         if (ambientRef.current) {
           const sparkleOffsetY = activeTool === 'bow' ? 0 : 14;
@@ -1080,7 +1297,6 @@ export default function App() {
           ...prev,
           gifts: [...prev.gifts, newGift],
         }));
-        setUndoStack((prev) => [...prev, { type: 'gift', id }]);
         soundEngine.playGiftPlace();
 
         if (ambientRef.current) {
@@ -1099,12 +1315,14 @@ export default function App() {
       letterOpen,
       shareModalOpen,
       installModalOpen,
+      secretsModalOpen,
       menuOpen,
       activeTool,
       baublePalette,
       natureVariant,
       showToast,
       showFestiveBanner,
+      discoverSecret,
     ]
   );
 
@@ -1224,21 +1442,22 @@ export default function App() {
         className="block h-full w-full touch-none cursor-pointer"
       />
 
-      {/* Top-left Hamburger Menu (Share App, Share Photo, Undo, Clear Tree, Home Screen, Update & App Info) */}
+      {/* Top-left Hamburger Menu */}
       {started && !immersiveFallback && (
         <AppMenu
           open={menuOpen}
           onToggle={() => setMenuOpen((prev) => !prev)}
           onClose={() => setMenuOpen(false)}
-          canUndo={undoStack.length > 0}
-          canReset={hasResettableState}
           isExporting={isExporting}
           isUpdating={isUpdatingApp}
           showInstallOption={!isInstalled}
+          discoveredSecretsCount={discoveredSecrets.length}
+          totalSecretsCount={CHRISTMAS_SECRETS.length}
+          onMagicTree={handleMagicTree}
+          onOpenSecrets={() => setSecretsModalOpen(true)}
+          onOpenLetter={handleOpenLetterFromMenu}
           onShareApp={() => setShareModalOpen(true)}
           onSharePhoto={handleShareOrSave}
-          onUndo={handleUndo}
-          onReset={handleAnimatedReset}
           onInstallHomeScreen={handleInstallHomeScreen}
           onUpdateApp={handleUpdateApp}
         />
@@ -1318,7 +1537,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed left-1/2 top-[max(4.4rem,calc(env(safe-area-inset-top)+3.6rem))] z-40 -translate-x-1/2 rounded-xl bg-[#0b1830]/95 border border-[#e7ca80]/32 px-4 py-2 text-[13px] font-medium text-[#f8f0df] shadow-lg whitespace-nowrap"
+          className="pointer-events-none fixed left-1/2 top-[max(4.4rem,calc(env(safe-area-inset-top)+3.6rem))] z-40 max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-xl bg-[#0b1830]/95 border border-[#e7ca80]/32 px-4 py-2 text-center text-[13px] font-medium leading-snug text-[#f8f0df] shadow-lg"
         >
           {toastMessage}
         </div>
@@ -1327,18 +1546,21 @@ export default function App() {
       {/* Centered festive ribbon banner for magical moments */}
       {festiveBanner && <FestiveBanner key={festiveBanner.id} message={festiveBanner.message} />}
 
-      {/* Slim Bottom Decoration Toolbar */}
+      {/* Slim Decoration Toolbar (bottom in portrait, vertical right edge in landscape) */}
       {started && !immersiveFallback && (
         <DecorationBar
           activeTool={activeTool}
           baublePalette={baublePalette}
           natureVariant={natureVariant}
           garlandStyle={scene.garlandStyle}
-          paused={letterOpen || shareModalOpen || installModalOpen || menuOpen}
+          canReset={hasResettableState}
+          vertical={isLandscape}
+          paused={letterOpen || shareModalOpen || installModalOpen || secretsModalOpen || menuOpen}
           onSelectTool={setActiveTool}
           onSelectBaublePalette={setBaublePalette}
           onSelectNatureVariant={setNatureVariant}
           onCycleGarland={handleCycleGarland}
+          onReset={handleTrashReset}
         />
       )}
 
@@ -1357,6 +1579,13 @@ export default function App() {
         open={shareModalOpen}
         onClose={() => setShareModalOpen(false)}
         onNotify={showToast}
+      />
+
+      {/* Christmas Secrets Explorer Modal */}
+      <SecretsModal
+        open={secretsModalOpen}
+        discovered={discoveredSecrets}
+        onClose={() => setSecretsModalOpen(false)}
       />
 
       {/* Add to Home Screen Guide / Install Modal */}

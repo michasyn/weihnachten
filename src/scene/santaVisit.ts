@@ -560,11 +560,17 @@ export function drawWavingSanta(
     ctx.scale(popScale, popScale);
     ctx.globalAlpha = bubbleAlpha;
 
-    // Warm ivory speech bubble with crisp golden rim
-    ctx.shadowColor = 'rgba(4, 11, 28, 0.45)';
-    ctx.shadowBlur = 12;
-    ctx.shadowOffsetY = 4;
+    // Soft 2-layer drop shadow behind speech bubble (avoids expensive per-frame CPU shadowBlur)
+    ctx.fillStyle = 'rgba(4, 11, 28, 0.14)';
+    ctx.beginPath();
+    ctx.roundRect(-50, -16, 100, 38, 19);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(4, 11, 28, 0.22)';
+    ctx.beginPath();
+    ctx.roundRect(-48.5, -17.5, 97, 35.5, 17.5);
+    ctx.fill();
 
+    // Warm ivory speech bubble with crisp golden rim
     const bubbleGrad = ctx.createLinearGradient(0, -22, 0, 18);
     bubbleGrad.addColorStop(0, '#fffdf6');
     bubbleGrad.addColorStop(1, '#f7ecd3');
@@ -578,7 +584,6 @@ export function drawWavingSanta(
     ctx.stroke();
 
     // Little curved speech pointer toward Santa's head
-    ctx.shadowColor = 'transparent';
     ctx.fillStyle = '#f8eed9';
     ctx.beginPath();
     ctx.moveTo(-26, 12);

@@ -6,6 +6,8 @@ export type NatureVariant = 'pinecone' | 'berries' | 'apple' | 'acorn';
 
 export type GarlandStyle = 0 | 1 | 2 | 3;
 
+export type SkyMode = 'light-snow' | 'heavy-snow' | 'aurora';
+
 export interface CandleState {
   id: number;
   /** Normalized virtual stage coordinates (stage is 400 x 720 centered at x=200) */
@@ -47,12 +49,13 @@ export interface PlacedGift {
   ribbonColor: string;
   pattern: 'solid' | 'dots' | 'stripes' | 'stars';
   placedAt: number;
+  /** Special large animated wiggle gift conjured by Santa */
+  isSantaSurprise?: boolean;
+  /** Timestamp when the user tapped Santa's wiggle gift to pop open the lid & star rain */
+  openedAt?: number;
+  /** Playful mini surprise figure peeking out when the lid pops open */
+  surpriseToy?: 'gingerbread' | 'teddy';
 }
-
-export type UndoEntry =
-  | { type: 'ornament'; id: string }
-  | { type: 'gift'; id: string }
-  | { type: 'garland'; previousStyle: GarlandStyle };
 
 export interface SceneState {
   candles: CandleState[];
@@ -63,6 +66,6 @@ export interface SceneState {
   garlandStyle: GarlandStyle;
   garlandChangedAt: number;
   greetingOpened: boolean;
-  heavySnow: boolean;
+  skyMode: SkyMode;
   moonFlashAt: number;
 }

@@ -8,7 +8,7 @@ import {VitePWA} from 'vite-plugin-pwa';
 const packageJson = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8')
 ) as {version?: string};
-const appVersion = (packageJson.version ?? '1.4.0').replace(/^(\d+\.\d+)\.0$/, '$1');
+const appVersion = (packageJson.version ?? '1.5.0').replace(/^(\d+\.\d+)\.0$/, '$1');
 
 export default defineConfig(() => {
   return {
@@ -38,7 +38,7 @@ export default defineConfig(() => {
           theme_color: '#081428',
           background_color: '#081428',
           display: 'standalone',
-          orientation: 'portrait',
+          orientation: 'any',
           lang: 'de',
           start_url: './',
           scope: './',

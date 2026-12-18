@@ -53,11 +53,22 @@ class ChristmasSoundEngine {
   private lamettaLoading: Promise<AudioBuffer | null> | null = null;
   private activeLamettaSource: AudioBufferSourceNode | null = null;
   private activeLamettaAudioEl: HTMLAudioElement | null = null;
+  private hallelujahBuffer: AudioBuffer | null = null;
+  private hallelujahLoading: Promise<AudioBuffer | null> | null = null;
+  private activeHallelujahSource: AudioBufferSourceNode | null = null;
+  private activeHallelujahGain: GainNode | null = null;
+  private activeHallelujahAudioEl: HTMLAudioElement | null = null;
+  private hallelujahStopTimer: number | null = null;
+  private hallelujahAudioFadeRaf: number | null = null;
+  private hallelujahDuckActive = false;
+  private hallelujahPlayToken = 0;
+  private readonly hallelujahVolume = 0.3;
   private readonly santaHoHoHoSrc =
     './assets/aistudio/freesound_community-hohoho-36506_474a2bcc.mp3';
   private readonly santaLaughSrc =
     './assets/aistudio/koiroylers-man-laughing-355974_4c15d3bc.mp3';
   private readonly lamettaSrc = './assets/aistudio/mehr-lametta_ddcd76e9.mp3';
+  private readonly hallelujahSrc = './assets/aistudio/hallelujah_d2f19dbf.mp3';
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -333,6 +344,7 @@ class ChristmasSoundEngine {
     void this.preloadSantaHoHoHo();
     void this.preloadSantaLaugh();
     void this.preloadLametta();
+    void this.preloadHallelujah();
 
     if (this.isMusicPlaying) return;
     this.startTrackAtIndex(this.activeTrackIndex, 2200);
@@ -616,6 +628,221 @@ class ChristmasSoundEngine {
     this.playLamettaAudioFallback();
   }
 
+  private getEffectiveMusicTargetVolume(): number {
+    return this.hallelujahDuckActive ? this.targetMusicVolume * 0.25 : this.targetMusicVolume;
+  }
+
+  private duckMusicForHallelujah(): void {
+    this.hallelujahDuckActive = true;
+    if (this.isMusicPlaying) {
+      this.fadeMusicTo(this.getEffectiveMusicTargetVolume(), 380);
+    }
+  }
+
+  private restoreMusicFromHallelujah(): void {
+    if (!this.hallelujahDuckActive) return;
+    this.hallelujahDuckActive = false;
+    if (this.isMusicPlaying) {
+      this.fadeMusicTo(this.targetMusicVolume, 900);
+    }
+  }
+
+  /** Preloads & decodes the uploaded "Halleluja" choir MP3 into Web Audio memory */
+  private preloadHallelujah(): Promise<AudioBuffer | null> {
+    if (this.hallelujahBuffer) {
+      return Promise.resolve(this.hallelujahBuffer);
+    }
+    if (this.hallelujahLoading) {
+      return this.hallelujahLoading;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx || typeof fetch !== 'function') {
+      return Promise.resolve(null);
+    }
+
+    this.hallelujahLoading = fetch(this.hallelujahSrc)
+      .then((res) => {
+        if (!res.ok) throw new Error('Failed to load Hallelujah audio');
+        return res.arrayBuffer();
+      })
+      .then((arrayBuf) => ctx.decodeAudioData(arrayBuf.slice(0)))
+      .then((decoded) => {
+        this.hallelujahBuffer = decoded;
+        return decoded;
+      })
+      .catch(() => {
+        this.hallelujahLoading = null;
+        return null;
+      });
+
+    return this.hallelujahLoading;
+  }
+
+  private stopActiveHallelujahVoiceImmediate(): void {
+    if (this.hallelujahStopTimer !== null) {
+      window.clearTimeout(this.hallelujahStopTimer);
+      this.hallelujahStopTimer = null;
+    }
+    if (this.hallelujahAudioFadeRaf !== null) {
+      cancelAnimationFrame(this.hallelujahAudioFadeRaf);
+      this.hallelujahAudioFadeRaf = null;
+    }
+    if (this.activeHallelujahSource) {
+      const src = this.activeHallelujahSource;
+      this.activeHallelujahSource = null;
+      this.activeHallelujahGain = null;
+      try {
+        src.onended = null;
+        src.stop();
+      } catch {
+        // Already stopped
+      }
+    }
+    if (this.activeHallelujahAudioEl) {
+      try {
+        this.activeHallelujahAudioEl.onended = null;
+        this.activeHallelujahAudioEl.pause();
+        this.activeHallelujahAudioEl.currentTime = 0;
+      } catch {
+        // Ignore reset errors
+      }
+    }
+  }
+
+  /** Smoothly fades out and stops the "Halleluja" choir clip and restores background music */
+  public stopGrandAngelChoir(fadeMs = 450): void {
+    this.hallelujahPlayToken += 1;
+
+    if (this.hallelujahStopTimer !== null) {
+      window.clearTimeout(this.hallelujahStopTimer);
+      this.hallelujahStopTimer = null;
+    }
+    if (this.hallelujahAudioFadeRaf !== null) {
+      cancelAnimationFrame(this.hallelujahAudioFadeRaf);
+      this.hallelujahAudioFadeRaf = null;
+    }
+
+    if (this.activeHallelujahSource && this.activeHallelujahGain && this.ctx) {
+      const src = this.activeHallelujahSource;
+      const gain = this.activeHallelujahGain;
+      this.activeHallelujahSource = null;
+      this.activeHallelujahGain = null;
+      src.onended = null;
+
+      const fadeSec = Math.max(0.05, fadeMs / 1000);
+      const now = this.ctx.currentTime;
+      try {
+        const currentGain = Math.max(0.0001, gain.gain.value);
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setValueAtTime(currentGain, now);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + fadeSec);
+      } catch {
+        // Fallback to immediate stop below
+      }
+
+      this.hallelujahStopTimer = window.setTimeout(() => {
+        this.hallelujahStopTimer = null;
+        try {
+          src.stop();
+        } catch {
+          // Already stopped
+        }
+      }, fadeMs + 30);
+    } else if (this.activeHallelujahSource) {
+      this.stopActiveHallelujahVoiceImmediate();
+    }
+
+    if (this.activeHallelujahAudioEl && !this.activeHallelujahAudioEl.paused) {
+      const audio = this.activeHallelujahAudioEl;
+      audio.onended = null;
+      const startVol = audio.volume;
+      const startTime = performance.now();
+      const stepFade = (now: number) => {
+        const t = Math.min(1, (now - startTime) / Math.max(1, fadeMs));
+        try {
+          audio.volume = Math.max(0, startVol * (1 - t));
+        } catch {
+          // Read-only volume on some mobile browsers
+        }
+        if (t < 1) {
+          this.hallelujahAudioFadeRaf = requestAnimationFrame(stepFade);
+        } else {
+          this.hallelujahAudioFadeRaf = null;
+          try {
+            audio.pause();
+            audio.currentTime = 0;
+            audio.volume = this.hallelujahVolume;
+          } catch {
+            // Ignore pause errors
+          }
+        }
+      };
+      this.hallelujahAudioFadeRaf = requestAnimationFrame(stepFade);
+    }
+
+    this.restoreMusicFromHallelujah();
+  }
+
+  private playHallelujahBuffer(audioCtx: AudioContext, buffer: AudioBuffer, token: number): void {
+    const src = audioCtx.createBufferSource();
+    src.buffer = buffer;
+
+    const gain = audioCtx.createGain();
+    const now = audioCtx.currentTime;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(this.hallelujahVolume, now + 0.025);
+
+    src.connect(gain);
+    this.routeToStage(audioCtx, gain, 0, 0.12, buffer.duration + 0.25);
+
+    this.activeHallelujahSource = src;
+    this.activeHallelujahGain = gain;
+    this.duckMusicForHallelujah();
+
+    src.onended = () => {
+      if (this.activeHallelujahSource === src) {
+        this.activeHallelujahSource = null;
+        this.activeHallelujahGain = null;
+      }
+      if (this.hallelujahPlayToken === token) {
+        this.restoreMusicFromHallelujah();
+      }
+    };
+
+    src.start(now);
+  }
+
+  private playHallelujahAudioFallback(token: number): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const audio = this.activeHallelujahAudioEl ?? new Audio(this.hallelujahSrc);
+      audio.src = this.hallelujahSrc;
+      audio.volume = this.hallelujahVolume;
+      audio.currentTime = 0;
+      this.activeHallelujahAudioEl = audio;
+      this.duckMusicForHallelujah();
+
+      audio.onended = () => {
+        if (this.hallelujahPlayToken === token) {
+          this.restoreMusicFromHallelujah();
+        }
+      };
+
+      const p = audio.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
+          if (this.hallelujahPlayToken === token) {
+            this.restoreMusicFromHallelujah();
+          }
+        });
+      }
+    } catch {
+      if (this.hallelujahPlayToken === token) {
+        this.restoreMusicFromHallelujah();
+      }
+    }
+  }
+
   /**
    * Selects one of the 3 tracks:
    * - If the tapped track is already playing, smoothly pauses background music.
@@ -676,7 +903,7 @@ class ChristmasSoundEngine {
         playPromise
           .then(() => {
             if (this.playbackToken !== token || !this.isMusicPlaying) return;
-            this.fadeMusicTo(this.targetMusicVolume, fadeInMs);
+            this.fadeMusicTo(this.getEffectiveMusicTargetVolume(), fadeInMs);
           })
           .catch(() => {
             if (this.playbackToken !== token) return;
@@ -684,7 +911,7 @@ class ChristmasSoundEngine {
             this.notifyListeners();
           });
       } else {
-        this.fadeMusicTo(this.targetMusicVolume, fadeInMs);
+        this.fadeMusicTo(this.getEffectiveMusicTargetVolume(), fadeInMs);
       }
     } catch {
       this.isMusicPlaying = false;
@@ -1324,14 +1551,41 @@ class ChristmasSoundEngine {
   }
 
   /**
-   * Magical winter breeze + delicate ice-crystal sparkle when tapping the crescent moon
-   * to intensify or calm the snowfall.
+   * Magical winter breeze, crystal sparkle, or ethereal Northern Lights shimmer
+   * when cycling the crescent moon: light-snow -> heavy-snow -> aurora.
    */
-  public playMoonSnowToggle(intensifying: boolean): void {
+  public playMoonSnowToggle(mode: 'light-snow' | 'heavy-snow' | 'aurora'): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.dryBus || !this.reverbSend) return;
 
     const now = ctx.currentTime;
+    const intensifying = mode === 'heavy-snow';
+
+    if (mode === 'aurora') {
+      // Ethereal Northern Lights harmonic shimmer + gentle choir swell
+      const auroraChoir = [392.0, 493.88, 587.33, 739.99];
+      auroraChoir.forEach((freq, i) => {
+        this.playAngelicChoirVoice(freq, {
+          startOffset: 0.04 + i * 0.05,
+          gainPeak: 0.038,
+          duration: 2.8,
+          pan: -0.4 + i * 0.27,
+        });
+      });
+      const auroraCrystals = [1174.66, 1479.98, 1760.0, 2349.32, 2959.96];
+      auroraCrystals.forEach((freq, i) => {
+        this.playChristmasBell(freq, {
+          startOffset: 0.06 + i * 0.09,
+          gainPeak: 0.042 - i * 0.003,
+          duration: 2.2,
+          brightness: 1.22,
+          pan: -0.45 + i * 0.22,
+          reverb: 1.75,
+          character: 'glass',
+        });
+      });
+      return;
+    }
 
     // 1. Soft, silky winter wind breeze swell
     const windSrc = ctx.createBufferSource();
@@ -1447,34 +1701,32 @@ class ChristmasSoundEngine {
     this.playSleighShimmer(0.28, 0.036, 7);
   }
 
-  /** Majestic two-chord soprano angelic choir cadence when 3+ angels grace the tree */
+  /** Plays the uploaded "Halleluja" choir clip at 30% volume when 3+ angels grace the tree */
   public playGrandAngelChoir(): void {
     const ctx = this.ensureContext();
-    if (!ctx || !this.dryBus || !this.reverbSend) return;
+    this.hallelujahPlayToken += 1;
+    const token = this.hallelujahPlayToken;
+    this.stopActiveHallelujahVoiceImmediate();
 
-    // Chord 1: Luminous Fmaj7/C swell
-    const chord1 = [523.25, 659.25, 698.46, 880.0, 1046.5];
-    const pans1 = [-0.52, -0.26, 0, 0.26, 0.52];
-    chord1.forEach((freq, i) => {
-      this.playAngelicChoirVoice(freq, {
-        startOffset: i * 0.045,
-        gainPeak: 0.072,
-        duration: 2.35,
-        pan: pans1[i],
-      });
-    });
+    if (ctx && this.hallelujahBuffer) {
+      this.playHallelujahBuffer(ctx, this.hallelujahBuffer, token);
+      return;
+    }
 
-    // Chord 2: Radiant Cmaj9 resolution blooming gently out of Chord 1
-    const chord2 = [523.25, 659.25, 783.99, 987.77, 1174.66, 1567.98];
-    const pans2 = [-0.55, -0.33, -0.11, 0.11, 0.33, 0.55];
-    chord2.forEach((freq, i) => {
-      this.playAngelicChoirVoice(freq, {
-        startOffset: 1.15 + i * 0.042,
-        gainPeak: i === chord2.length - 1 ? 0.056 : 0.074,
-        duration: 3.3,
-        pan: pans2[i],
+    if (ctx) {
+      void this.preloadHallelujah().then((decoded) => {
+        if (this.hallelujahPlayToken !== token) return;
+        if (decoded && this.ctx) {
+          this.stopActiveHallelujahVoiceImmediate();
+          this.playHallelujahBuffer(this.ctx, decoded, token);
+        } else {
+          this.playHallelujahAudioFallback(token);
+        }
       });
-    });
+      return;
+    }
+
+    this.playHallelujahAudioFallback(token);
   }
 
   /** Distant festive silver sleigh bells sweeping gently from left to right across the night sky */
@@ -1975,6 +2227,282 @@ class ChristmasSoundEngine {
 
     this.playSleighShimmer(1.75, 0.032, 7);
     this.playSleighShimmer(2.65, 0.028, 6);
+  }
+
+  /** Short, warm woody two-note descending "tock-tock" reject cue (marimba/woodblock character) */
+  public playWoodReject(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    const now = ctx.currentTime;
+    const notes = [
+      { offset: 0, freq: 392.0, gain: 0.19, dur: 0.13 }, // G4
+      { offset: 0.115, freq: 293.66, gain: 0.2, dur: 0.16 }, // D4
+    ];
+
+    for (const n of notes) {
+      const t0 = now + n.offset;
+
+      // Hollow rosewood body fundamental
+      const bodyOsc = ctx.createOscillator();
+      bodyOsc.type = 'triangle';
+      bodyOsc.frequency.setValueAtTime(n.freq * 1.035, t0);
+      bodyOsc.frequency.exponentialRampToValueAtTime(n.freq, t0 + 0.018);
+
+      const bodyFilter = ctx.createBiquadFilter();
+      bodyFilter.type = 'lowpass';
+      bodyFilter.frequency.setValueAtTime(1450, t0);
+      bodyFilter.Q.setValueAtTime(1.4, t0);
+
+      const bodyGain = ctx.createGain();
+      bodyGain.gain.setValueAtTime(0.0001, t0);
+      bodyGain.gain.linearRampToValueAtTime(n.gain, t0 + 0.005);
+      bodyGain.gain.exponentialRampToValueAtTime(0.0001, t0 + n.dur);
+
+      bodyOsc.connect(bodyFilter);
+      bodyFilter.connect(bodyGain);
+      this.routeToStage(ctx, bodyGain, 0, 0.22, n.offset + n.dur + 0.1);
+
+      bodyOsc.start(t0);
+      bodyOsc.stop(t0 + n.dur + 0.02);
+
+      // Characteristic marimba/woodblock ~3x upper partial for crisp mobile-speaker clarity
+      const overOsc = ctx.createOscillator();
+      overOsc.type = 'sine';
+      overOsc.frequency.setValueAtTime(n.freq * 2.98, t0);
+
+      const overGain = ctx.createGain();
+      overGain.gain.setValueAtTime(0.0001, t0);
+      overGain.gain.linearRampToValueAtTime(n.gain * 0.34, t0 + 0.003);
+      overGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.048);
+
+      overOsc.connect(overGain);
+      this.routeToStage(ctx, overGain, 0, 0.18, n.offset + 0.08);
+
+      overOsc.start(t0);
+      overOsc.stop(t0 + 0.055);
+
+      // Short wooden mallet tap transient
+      const tapSrc = ctx.createBufferSource();
+      tapSrc.buffer = this.getNoiseBuffer(ctx);
+
+      const tapBand = ctx.createBiquadFilter();
+      tapBand.type = 'bandpass';
+      tapBand.frequency.setValueAtTime(1320, t0);
+      tapBand.Q.setValueAtTime(2.6, t0);
+
+      const tapGain = ctx.createGain();
+      tapGain.gain.setValueAtTime(0.0001, t0);
+      tapGain.gain.linearRampToValueAtTime(0.095, t0 + 0.002);
+      tapGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.018);
+
+      tapSrc.connect(tapBand);
+      tapBand.connect(tapGain);
+      this.routeToStage(ctx, tapGain, 0, 0.15, n.offset + 0.05);
+
+      tapSrc.start(t0);
+      tapSrc.stop(t0 + 0.022);
+    }
+  }
+
+  /** Crisp snowy crunch + bouncy pop when the cheeky snowman pops up out of the snow */
+  public playSnowmanPop(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    const now = ctx.currentTime;
+
+    // Crisp packed-snow crunch
+    const crunchSrc = ctx.createBufferSource();
+    crunchSrc.buffer = this.getNoiseBuffer(ctx);
+
+    const crunchBand = ctx.createBiquadFilter();
+    crunchBand.type = 'bandpass';
+    crunchBand.frequency.setValueAtTime(1650, now);
+    crunchBand.frequency.exponentialRampToValueAtTime(2400, now + 0.09);
+    crunchBand.Q.setValueAtTime(1.5, now);
+
+    const crunchGain = ctx.createGain();
+    crunchGain.gain.setValueAtTime(0.0001, now);
+    crunchGain.gain.linearRampToValueAtTime(0.14, now + 0.015);
+    crunchGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+
+    crunchSrc.connect(crunchBand);
+    crunchBand.connect(crunchGain);
+    this.routeToStage(ctx, crunchGain, -0.35, 0.2, 0.16);
+    crunchSrc.start(now);
+    crunchSrc.stop(now + 0.14);
+
+    // Cheerful bouncy upward pop
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(250, now + 0.01);
+    osc.frequency.exponentialRampToValueAtTime(610, now + 0.13);
+
+    const popGain = ctx.createGain();
+    popGain.gain.setValueAtTime(0.0001, now + 0.01);
+    popGain.gain.linearRampToValueAtTime(0.17, now + 0.032);
+    popGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.17);
+
+    osc.connect(popGain);
+    this.routeToStage(ctx, popGain, -0.35, 0.28, 0.22);
+    osc.start(now + 0.01);
+    osc.stop(now + 0.19);
+  }
+
+  /** Playful icy air whoosh when the snowman winds up and throws a snowball toward the screen */
+  public playSnowballThrow(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    const now = ctx.currentTime;
+
+    // Airy upward sweeping whoosh
+    const whooshSrc = ctx.createBufferSource();
+    whooshSrc.buffer = this.getNoiseBuffer(ctx);
+
+    const whooshBand = ctx.createBiquadFilter();
+    whooshBand.type = 'bandpass';
+    whooshBand.frequency.setValueAtTime(480, now + 0.04);
+    whooshBand.frequency.exponentialRampToValueAtTime(2150, now + 0.26);
+    whooshBand.Q.setValueAtTime(1.8, now + 0.04);
+
+    const whooshGain = ctx.createGain();
+    whooshGain.gain.setValueAtTime(0.0001, now + 0.04);
+    whooshGain.gain.linearRampToValueAtTime(0.16, now + 0.12);
+    whooshGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.29);
+
+    whooshSrc.connect(whooshBand);
+    whooshBand.connect(whooshGain);
+    this.routeToStage(ctx, whooshGain, -0.25, 0.22, 0.34);
+    whooshSrc.start(now + 0.04);
+    whooshSrc.stop(now + 0.31);
+
+    // Quick nimble throw flick chirp
+    const flick = ctx.createOscillator();
+    flick.type = 'triangle';
+    flick.frequency.setValueAtTime(410, now + 0.05);
+    flick.frequency.exponentialRampToValueAtTime(790, now + 0.15);
+
+    const flickGain = ctx.createGain();
+    flickGain.gain.setValueAtTime(0.0001, now + 0.05);
+    flickGain.gain.linearRampToValueAtTime(0.09, now + 0.075);
+    flickGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.165);
+
+    flick.connect(flickGain);
+    this.routeToStage(ctx, flickGain, -0.25, 0.2, 0.2);
+    flick.start(now + 0.05);
+    flick.stop(now + 0.18);
+  }
+
+  /** Soft fluffy wet-snow PLOPP on the viewport glass + tiny cheeky 2-note giggle chime */
+  public playSnowballSplat(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    const now = ctx.currentTime;
+
+    // 1. Soft muffled glass thump ("Plopp!")
+    const thump = ctx.createOscillator();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(162, now);
+    thump.frequency.exponentialRampToValueAtTime(52, now + 0.12);
+
+    const thumpGain = ctx.createGain();
+    thumpGain.gain.setValueAtTime(0.0001, now);
+    thumpGain.gain.linearRampToValueAtTime(0.24, now + 0.009);
+    thumpGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.145);
+
+    thump.connect(thumpGain);
+    this.routeToStage(ctx, thumpGain, 0, 0.16, 0.18);
+    thump.start(now);
+    thump.stop(now + 0.16);
+
+    // 2. Fluffy snow splatter puff
+    const splatSrc = ctx.createBufferSource();
+    splatSrc.buffer = this.getNoiseBuffer(ctx);
+
+    const splatBand = ctx.createBiquadFilter();
+    splatBand.type = 'bandpass';
+    splatBand.frequency.setValueAtTime(1380, now);
+    splatBand.frequency.exponentialRampToValueAtTime(2650, now + 0.11);
+    splatBand.Q.setValueAtTime(0.95, now);
+
+    const splatGain = ctx.createGain();
+    splatGain.gain.setValueAtTime(0.0001, now);
+    splatGain.gain.linearRampToValueAtTime(0.21, now + 0.012);
+    splatGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.185);
+
+    splatSrc.connect(splatBand);
+    splatBand.connect(splatGain);
+    this.routeToStage(ctx, splatGain, 0, 0.22, 0.22);
+    splatSrc.start(now);
+    splatSrc.stop(now + 0.2);
+
+    // 3. Tiny cheeky 2-note giggle sparkle (E5 -> A5)
+    const giggleNotes = [
+      { freq: 659.25, offset: 0.095, gain: 0.075 },
+      { freq: 880.0, offset: 0.185, gain: 0.085 },
+    ];
+    for (const g of giggleNotes) {
+      const t0 = now + g.offset;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(g.freq, t0);
+      osc.frequency.exponentialRampToValueAtTime(g.freq * 1.045, t0 + 0.09);
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.linearRampToValueAtTime(g.gain, t0 + 0.012);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.14);
+
+      osc.connect(env);
+      this.routeToStage(ctx, env, -0.2, 0.32, g.offset + 0.18);
+      osc.start(t0);
+      osc.stop(t0 + 0.16);
+    }
+  }
+
+  /** Playful lid-pop + sparkling crystalline star-rain celesta cascade for Santa's wiggle gift */
+  public playSantaGiftPop(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    const now = ctx.currentTime;
+
+    // 1. Cheerful springy box-lid pop
+    const popOsc = ctx.createOscillator();
+    popOsc.type = 'sine';
+    popOsc.frequency.setValueAtTime(220, now);
+    popOsc.frequency.exponentialRampToValueAtTime(640, now + 0.11);
+
+    const popGain = ctx.createGain();
+    popGain.gain.setValueAtTime(0.0001, now);
+    popGain.gain.linearRampToValueAtTime(0.2, now + 0.014);
+    popGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+
+    popOsc.connect(popGain);
+    this.routeToStage(ctx, popGain, 0, 0.28, 0.22);
+    popOsc.start(now);
+    popOsc.stop(now + 0.17);
+
+    // 2. Joyful cascading star-rain celesta arpeggio across the stereo field
+    const starNotes = [1046.5, 1318.51, 1567.98, 1975.53, 2093.0, 2637.02, 3135.96];
+    const pans = [-0.48, -0.32, -0.14, 0.04, 0.2, 0.36, 0.5];
+    starNotes.forEach((freq, i) => {
+      this.playChristmasBell(freq, {
+        startOffset: 0.045 + i * 0.068,
+        gainPeak: 0.095 - i * 0.006,
+        duration: 1.55 + i * 0.12,
+        brightness: 1.25,
+        pan: pans[i],
+        reverb: 1.45,
+        character: i % 2 === 0 ? 'celesta' : 'chime',
+      });
+    });
+
+    // 3. Delicate fairy-dust shimmer tail
+    this.playSleighShimmer(0.18, 0.032, 6);
   }
 
   private playSoftRustle(gainPeak: number, duration: number, centerFreq: number): void {

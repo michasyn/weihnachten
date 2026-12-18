@@ -960,6 +960,38 @@ export function drawPainterlyCrescentMoon(
   ctx.restore();
 }
 
+interface PartitionedStars {
+  skyDots: Array<{ star: PainterlyStar; spriteIdx: number }>;
+  snowDots: Array<{ star: PainterlyStar; spriteIdx: number }>;
+  flares: PainterlyStar[];
+}
+
+const partitionedStarsCache = new WeakMap<PainterlyStar[], PartitionedStars>();
+
+function getPartitionedStars(stars: PainterlyStar[]): PartitionedStars {
+  let cached = partitionedStarsCache.get(stars);
+  if (cached) return cached;
+
+  const skyDots: Array<{ star: PainterlyStar; spriteIdx: number }> = [];
+  const snowDots: Array<{ star: PainterlyStar; spriteIdx: number }> = [];
+  const flares: PainterlyStar[] = [];
+
+  for (let i = 0; i < stars.length; i++) {
+    const s = stars[i];
+    if (s.kind === 'flare') {
+      flares.push(s);
+    } else if (s.kind === 'snowSparkle') {
+      snowDots.push({ star: s, spriteIdx: i });
+    } else {
+      skyDots.push({ star: s, spriteIdx: i });
+    }
+  }
+
+  cached = { skyDots, snowDots, flares };
+  partitionedStarsCache.set(stars, cached);
+  return cached;
+}
+
 /**
  * Renders both signature star types using pre-baked sprites (zero per-frame gradients or path builds):
  * - Crisp tiny white 5-point stars across sky and snow ribbons
@@ -980,37 +1012,63 @@ export function drawPainterlyStars(
 ): void {
   const sprites = getStarSprites();
   const starScale = Math.max(0.75, Math.min(1.5, scale));
+  const fivePointCount = sprites.fivePoint.length;
+  const buckets = getPartitionedStars(stars);
 
   // Pass 1: Tiny 5-point storybook stars (batched without save/restore per star)
   ctx.save();
-  for (let i = 0; i < stars.length; i++) {
-    const s = stars[i];
-    if (s.kind === 'flare') continue;
-    const isSnowSparkle = s.kind === 'snowSparkle';
-    if (filter === 'sky' && isSnowSparkle) continue;
-    if (filter === 'snow' && !isSnowSparkle) continue;
+  if (filter !== 'snow') {
+    const skyDots = buckets.skyDots;
+    for (let i = 0; i < skyDots.length; i++) {
+      const entry = skyDots[i];
+      const s = entry.star;
+      const sx = s.rx * width + skyShiftX;
+      const sy = s.ry * height + skyShiftY;
+      const twinkle = 0.52 + 0.48 * Math.sin(t * s.twinkleSpeed + s.phase);
+      const drawSize = Math.max(2.6, s.size * starScale * 2.25);
 
-    const sx = s.rx * width + (isSnowSparkle ? snowShiftX : skyShiftX);
-    const sy = s.ry * height + (isSnowSparkle ? snowShiftY : skyShiftY);
-    const twinkle = 0.52 + 0.48 * Math.sin(t * s.twinkleSpeed + s.phase);
-    const alpha = isSnowSparkle ? 0.25 + twinkle * 0.55 : 0.34 + twinkle * 0.62;
-    const drawSize = Math.max(2.6, s.size * starScale * 2.25);
+      ctx.globalAlpha = 0.34 + twinkle * 0.62;
+      ctx.drawImage(
+        sprites.fivePoint[entry.spriteIdx % fivePointCount],
+        sx - drawSize * 0.5,
+        sy - drawSize * 0.5,
+        drawSize,
+        drawSize
+      );
+    }
+  }
+  if (filter !== 'sky') {
+    const snowDots = buckets.snowDots;
+    for (let i = 0; i < snowDots.length; i++) {
+      const entry = snowDots[i];
+      const s = entry.star;
+      const sx = s.rx * width + snowShiftX;
+      const sy = s.ry * height + snowShiftY;
+      const twinkle = 0.52 + 0.48 * Math.sin(t * s.twinkleSpeed + s.phase);
+      const drawSize = Math.max(2.6, s.size * starScale * 2.25);
 
-    ctx.globalAlpha = alpha;
-    const sprite = sprites.fivePoint[i % sprites.fivePoint.length];
-    ctx.drawImage(sprite, sx - drawSize * 0.5, sy - drawSize * 0.5, drawSize, drawSize);
+      ctx.globalAlpha = 0.25 + twinkle * 0.55;
+      ctx.drawImage(
+        sprites.fivePoint[entry.spriteIdx % fivePointCount],
+        sx - drawSize * 0.5,
+        sy - drawSize * 0.5,
+        drawSize,
+        drawSize
+      );
+    }
   }
   ctx.restore();
 
   if (filter === 'snow') return;
 
   // Pass 2: Radiant 6- & 8-ray diamond star flares (single 'screen' blend mode, zero per-frame gradients)
+  const flares = buckets.flares;
+  if (flares.length === 0) return;
+
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
-  for (let i = 0; i < stars.length; i++) {
-    const s = stars[i];
-    if (s.kind !== 'flare') continue;
-
+  for (let i = 0; i < flares.length; i++) {
+    const s = flares[i];
     const sx = s.rx * width + skyShiftX;
     const sy = s.ry * height + skyShiftY;
     const twinkle = 0.52 + 0.48 * Math.sin(t * s.twinkleSpeed + s.phase);
@@ -1022,6 +1080,21 @@ export function drawPainterlyStars(
     ctx.drawImage(sprite, sx - drawSize * 0.5, sy - drawSize * 0.5, drawSize, drawSize);
   }
   ctx.restore();
+}
+
+type LayeredSnowBuckets = [FluffySnowFlake[], FluffySnowFlake[], FluffySnowFlake[]];
+const layeredSnowCache = new WeakMap<FluffySnowFlake[], LayeredSnowBuckets>();
+
+function getLayeredSnowBuckets(flakes: FluffySnowFlake[]): LayeredSnowBuckets {
+  let cached = layeredSnowCache.get(flakes);
+  if (cached) return cached;
+  cached = [[], [], []];
+  for (let i = 0; i < flakes.length; i++) {
+    const flake = flakes[i];
+    cached[flake.layer].push(flake);
+  }
+  layeredSnowCache.set(flakes, cached);
+  return cached;
 }
 
 /**
@@ -1041,6 +1114,7 @@ export function drawFluffySnowLayer(
   shiftY = 0,
   snowIntensity = 0
 ): void {
+  const layerFlakes = getLayeredSnowBuckets(flakes)[layer];
   const sizeScale = Math.max(0.75, Math.min(1.45, scale * 0.95));
   const wrapW = width + 96;
   const wrapH = height + 72;
@@ -1049,9 +1123,8 @@ export function drawFluffySnowLayer(
 
   ctx.save();
 
-  for (let i = 0; i < flakes.length; i++) {
-    const flake = flakes[i];
-    if (flake.layer !== layer) continue;
+  for (let i = 0; i < layerFlakes.length; i++) {
+    const flake = layerFlakes[i];
 
     let extraOpacity = 1;
     if (flake.intensityThreshold > 0) {

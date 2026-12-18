@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import { BaublePaletteId, DecorationTool, GarlandStyle, NatureVariant } from '../types';
 import { BAUBLE_PALETTES, GARLAND_LABELS, NATURE_OPTIONS } from '../scene/treeData';
 
@@ -11,11 +12,14 @@ interface DecorationBarProps {
   baublePalette: BaublePaletteId;
   natureVariant: NatureVariant;
   garlandStyle: GarlandStyle;
+  canReset: boolean;
+  vertical?: boolean;
   paused?: boolean;
   onSelectTool: (tool: DecorationTool) => void;
   onSelectBaublePalette: (palette: BaublePaletteId) => void;
   onSelectNatureVariant: (variant: NatureVariant) => void;
   onCycleGarland: () => void;
+  onReset: () => void;
 }
 
 export const DecorationBar: React.FC<DecorationBarProps> = ({
@@ -23,13 +27,17 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
   baublePalette,
   natureVariant,
   garlandStyle,
+  canReset,
+  vertical = false,
   paused = false,
   onSelectTool,
   onSelectBaublePalette,
   onSelectNatureVariant,
   onCycleGarland,
+  onReset,
 }) => {
   const [hintIndex, setHintIndex] = useState<number | null>(null);
+  const [trashWiggleTick, setTrashWiggleTick] = useState(0);
 
   // If the user does not select any ornament tool for > 7 seconds, softly light up
   // the 6 ornament icons one by one in a warm golden wave to signal interactivity.
@@ -68,82 +76,36 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
     onSelectTool(activeTool === tool ? null : tool);
   };
 
+  const iconClass = vertical
+    ? 'h-[26px] w-[26px] [@media(max-height:520px)]:h-[22px] [@media(max-height:520px)]:w-[22px]'
+    : 'h-[30px] w-[30px]';
+
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col items-center px-2.5 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
-      {/* Compact floating bauble color & stripe selector when Kugeln is active */}
-      {activeTool === 'bauble' && (
-        <div
-          className="pointer-events-auto mb-2 flex items-center gap-1 rounded-2xl bg-[#0a172e]/93 border border-[#e8cf8a]/28 px-2 py-1.5 shadow-lg"
-          role="radiogroup"
-          aria-label="Kugelstil wählen"
-        >
-          {BAUBLE_PALETTES.map((pal) => {
-            const selected = baublePalette === pal.id;
-            return (
-              <button
-                key={pal.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                aria-label={pal.label}
-                title={pal.label}
-                onClick={() => onSelectBaublePalette(pal.id)}
-                className={`flex h-10 w-10 items-center justify-center rounded-full transition-transform duration-150 active:scale-90 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
-                  selected ? 'bg-white/16 ring-1 ring-[#f2d27d]' : 'hover:bg-white/10'
-                }`}
-              >
-                <span
-                  className="block h-6 w-6 rounded-full shadow-inner ring-1 ring-white/35"
-                  style={{ background: pal.swatchHex }}
-                />
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Compact floating visual icon selector (Zapfen, Beeren, Äpfel, Eicheln) when Natur is active */}
-      {activeTool === 'nature' && (
-        <div
-          className="pointer-events-auto mb-2 flex items-center gap-1 rounded-2xl bg-[#0a172e]/93 border border-[#e8cf8a]/28 px-2 py-1.5 shadow-lg"
-          role="radiogroup"
-          aria-label="Naturschmuck wählen"
-        >
-          {NATURE_OPTIONS.map((opt) => {
-            const selected = natureVariant === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                aria-label={opt.label}
-                title={opt.label}
-                onClick={() => onSelectNatureVariant(opt.id)}
-                className={`flex h-10 w-10 items-center justify-center rounded-full transition-transform duration-150 active:scale-90 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
-                  selected ? 'bg-white/16 ring-1 ring-[#f2d27d]' : 'hover:bg-white/10'
-                }`}
-              >
-                <NatureOptionIcon variant={opt.id} />
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Slim, icon-focused 6-category decoration toolbar */}
+    <div
+      className={
+        vertical
+          ? 'pointer-events-none fixed right-0 bottom-0 top-[max(4.1rem,calc(env(safe-area-inset-top)+3.6rem))] z-30 flex flex-row-reverse items-center pr-[max(0.6rem,env(safe-area-inset-right))] pb-[max(0.5rem,env(safe-area-inset-bottom))]'
+          : 'pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col items-center px-2.5 pb-[max(0.6rem,env(safe-area-inset-bottom))]'
+      }
+    >
+      {/* Slim, icon-focused decoration toolbar with Abschmücken at the far end */}
       <nav
         aria-label="Baumschmuck auswählen"
-        className="pointer-events-auto flex w-full max-w-[460px] items-center justify-around gap-1 rounded-2xl bg-[#0a172e]/93 border border-[#e7ca80]/26 px-1.5 py-1.5 shadow-[0_12px_36px_rgba(3,8,20,0.58)]"
+        className={
+          vertical
+            ? 'pointer-events-auto flex max-h-full flex-col items-center justify-center gap-0.5 overflow-y-auto rounded-2xl bg-[#0a172e]/93 border border-[#e7ca80]/26 px-1.5 py-1.5 shadow-[0_12px_36px_rgba(3,8,20,0.58)] [@media(max-height:520px)]:px-1 [@media(max-height:520px)]:py-1'
+            : 'pointer-events-auto order-2 flex w-full max-w-[480px] items-center justify-around gap-0.5 rounded-2xl bg-[#0a172e]/93 border border-[#e7ca80]/26 px-1.5 py-1.5 shadow-[0_12px_36px_rgba(3,8,20,0.58)]'
+        }
       >
         {/* Kugeln */}
         <ToolButton
           label="Kugeln"
           active={activeTool === 'bauble'}
           hinted={hintIndex === 0}
+          vertical={vertical}
           onClick={() => toggleTool('bauble')}
         >
-          <svg viewBox="0 0 24 24" className="h-[30px] w-[30px]" fill="none" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className={iconClass} fill="none" aria-hidden="true">
             <path d="M12 2.5V5.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
             <rect x="9.8" y="4.8" width="4.4" height="2.4" rx="0.8" fill="#e9c46a" />
             <circle
@@ -172,9 +134,10 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
           label="Natur"
           active={activeTool === 'nature'}
           hinted={hintIndex === 1}
+          vertical={vertical}
           onClick={() => toggleTool('nature')}
         >
-          <svg viewBox="0 0 24 24" className="h-[30px] w-[30px]" fill="none" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className={iconClass} fill="none" aria-hidden="true">
             {/* Pinecone */}
             <ellipse
               cx="9.5"
@@ -204,9 +167,10 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
           label="Engel"
           active={activeTool === 'angel'}
           hinted={hintIndex === 2}
+          vertical={vertical}
           onClick={() => toggleTool('angel')}
         >
-          <svg viewBox="0 0 24 24" className="h-[30px] w-[30px]" fill="none" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className={iconClass} fill="none" aria-hidden="true">
             <ellipse cx="12" cy="4.2" rx="3.4" ry="1.1" stroke="#f0cd74" strokeWidth="1.35" />
             <circle cx="12" cy="8.2" r="2.2" fill="currentColor" />
             <path
@@ -237,9 +201,10 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
           label="Schleifen"
           active={activeTool === 'bow'}
           hinted={hintIndex === 3}
+          vertical={vertical}
           onClick={() => toggleTool('bow')}
         >
-          <svg viewBox="0 0 24 24" className="h-[30px] w-[30px]" fill="none" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className={iconClass} fill="none" aria-hidden="true">
             <path
               d="M12 11.2C9.5 7 4.2 7.2 4.5 11C4.7 13.8 8.7 13.6 12 12.2C15.3 13.6 19.3 13.8 19.5 11C19.8 7.2 14.5 7 12 11.2Z"
               fill={activeTool === 'bow' ? '#d43548' : 'currentColor'}
@@ -263,9 +228,10 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
           label={GARLAND_LABELS[garlandStyle]}
           active={garlandStyle > 0}
           hinted={hintIndex === 4}
+          vertical={vertical}
           onClick={onCycleGarland}
         >
-          <svg viewBox="0 0 24 24" className="h-[30px] w-[30px]" fill="none" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className={iconClass} fill="none" aria-hidden="true">
             {garlandStyle === 2 ? (
               <>
                 <path
@@ -309,9 +275,10 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
           label="Geschenke"
           active={activeTool === 'gift'}
           hinted={hintIndex === 5}
+          vertical={vertical}
           onClick={() => toggleTool('gift')}
         >
-          <svg viewBox="0 0 24 24" className="h-[30px] w-[30px]" fill="none" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className={iconClass} fill="none" aria-hidden="true">
             <rect
               x="4.5"
               y="9.5"
@@ -333,7 +300,125 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
             />
           </svg>
         </ToolButton>
+
+        <div
+          className={
+            vertical
+              ? 'my-0.5 h-px w-7 shrink-0 bg-[#e7ca80]/20 [@media(max-height:520px)]:w-5'
+              : 'mx-0.5 h-7 w-px shrink-0 bg-[#e7ca80]/20'
+          }
+          aria-hidden="true"
+        />
+
+        {/* Abschmücken (Trash icon at the far end — only active when tree is decorated) */}
+        <button
+          type="button"
+          disabled={!canReset}
+          onClick={() => {
+            if (!canReset) return;
+            setTrashWiggleTick((n) => n + 1);
+            onReset();
+          }}
+          aria-label="Abschmücken"
+          title="Abschmücken"
+          className={`flex items-center justify-center rounded-xl text-[#eccd7c] transition-all duration-200 hover:bg-white/10 hover:text-[#fff3ca] active:scale-95 disabled:pointer-events-none disabled:text-[#dde6f5]/35 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+            vertical
+              ? 'h-[44px] w-[44px] shrink-0 [@media(max-height:520px)]:h-[34px] [@media(max-height:520px)]:w-[38px]'
+              : 'min-h-[48px] min-w-[40px] flex-1 px-1 py-1.5'
+          }`}
+        >
+          <span
+            key={trashWiggleTick}
+            className={trashWiggleTick > 0 ? 'inline-flex animate-trash-wiggle' : 'inline-flex'}
+          >
+            <Trash2
+              className={
+                vertical
+                  ? 'h-[20px] w-[20px] [@media(max-height:520px)]:h-[18px] [@media(max-height:520px)]:w-[18px]'
+                  : 'h-[22px] w-[22px]'
+              }
+              aria-hidden="true"
+            />
+          </span>
+        </button>
       </nav>
+
+      {/* Compact floating bauble color & stripe selector when Kugeln is active */}
+      {activeTool === 'bauble' && (
+        <div
+          className={
+            vertical
+              ? 'pointer-events-auto mr-2 flex max-h-full flex-col items-center gap-1 overflow-y-auto rounded-2xl bg-[#0a172e]/93 border border-[#e8cf8a]/28 px-1.5 py-2 shadow-lg [@media(max-height:520px)]:gap-0.5 [@media(max-height:520px)]:px-1 [@media(max-height:520px)]:py-1.5'
+              : 'pointer-events-auto order-1 mb-2 flex items-center gap-1 rounded-2xl bg-[#0a172e]/93 border border-[#e8cf8a]/28 px-2 py-1.5 shadow-lg'
+          }
+          role="radiogroup"
+          aria-label="Kugelstil wählen"
+        >
+          {BAUBLE_PALETTES.map((pal) => {
+            const selected = baublePalette === pal.id;
+            return (
+              <button
+                key={pal.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                aria-label={pal.label}
+                title={pal.label}
+                onClick={() => onSelectBaublePalette(pal.id)}
+                className={`flex items-center justify-center rounded-full transition-transform duration-150 active:scale-90 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+                  vertical
+                    ? 'h-9 w-9 [@media(max-height:520px)]:h-8 [@media(max-height:520px)]:w-8'
+                    : 'h-10 w-10'
+                } ${selected ? 'bg-white/16 ring-1 ring-[#f2d27d]' : 'hover:bg-white/10'}`}
+              >
+                <span
+                  className={
+                    vertical
+                      ? 'block h-5 w-5 rounded-full shadow-inner ring-1 ring-white/35'
+                      : 'block h-6 w-6 rounded-full shadow-inner ring-1 ring-white/35'
+                  }
+                  style={{ background: pal.swatchHex }}
+                />
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Compact floating visual icon selector (Zapfen, Beeren, Äpfel, Eicheln) when Natur is active */}
+      {activeTool === 'nature' && (
+        <div
+          className={
+            vertical
+              ? 'pointer-events-auto mr-2 flex max-h-full flex-col items-center gap-1 overflow-y-auto rounded-2xl bg-[#0a172e]/93 border border-[#e8cf8a]/28 px-1.5 py-2 shadow-lg [@media(max-height:520px)]:gap-0.5 [@media(max-height:520px)]:px-1 [@media(max-height:520px)]:py-1.5'
+              : 'pointer-events-auto order-1 mb-2 flex items-center gap-1 rounded-2xl bg-[#0a172e]/93 border border-[#e8cf8a]/28 px-2 py-1.5 shadow-lg'
+          }
+          role="radiogroup"
+          aria-label="Naturschmuck wählen"
+        >
+          {NATURE_OPTIONS.map((opt) => {
+            const selected = natureVariant === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                aria-label={opt.label}
+                title={opt.label}
+                onClick={() => onSelectNatureVariant(opt.id)}
+                className={`flex items-center justify-center rounded-full transition-transform duration-150 active:scale-90 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+                  vertical
+                    ? 'h-9 w-9 [@media(max-height:520px)]:h-8 [@media(max-height:520px)]:w-8'
+                    : 'h-10 w-10'
+                } ${selected ? 'bg-white/16 ring-1 ring-[#f2d27d]' : 'hover:bg-white/10'}`}
+              >
+                <NatureOptionIcon variant={opt.id} />
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };
@@ -342,6 +427,7 @@ interface ToolButtonProps {
   label: string;
   active: boolean;
   hinted?: boolean;
+  vertical?: boolean;
   onClick: () => void;
   children: React.ReactNode;
 }
@@ -350,6 +436,7 @@ const ToolButton: React.FC<ToolButtonProps> = ({
   label,
   active,
   hinted = false,
+  vertical = false,
   onClick,
   children,
 }) => (
@@ -359,7 +446,11 @@ const ToolButton: React.FC<ToolButtonProps> = ({
     aria-pressed={active}
     aria-label={label}
     title={label}
-    className={`flex min-h-[48px] min-w-[46px] flex-1 items-center justify-center rounded-xl px-1 py-1.5 transition-all duration-300 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+    className={`flex items-center justify-center rounded-xl transition-all duration-300 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+      vertical
+        ? 'h-[44px] w-[44px] shrink-0 [@media(max-height:520px)]:h-[34px] [@media(max-height:520px)]:w-[38px]'
+        : 'min-h-[48px] min-w-[40px] flex-1 px-1 py-1.5'
+    } ${
       hinted
         ? 'bg-[#f5d57a]/30 text-[#fff7da] ring-1 ring-[#fbe18d]/90 shadow-[0_0_20px_rgba(246,217,131,0.62)]'
         : active
