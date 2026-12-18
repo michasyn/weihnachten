@@ -3,14 +3,12 @@ import {
   Calendar,
   Camera,
   Check,
+  Heart,
   Info,
-  MailOpen,
   Menu,
   RefreshCw,
   Share2,
   Smartphone,
-  Sparkles,
-  Wand2,
   X,
 } from 'lucide-react';
 import { APP_VERSION } from '../greetingConfig';
@@ -23,11 +21,7 @@ interface AppMenuProps {
   isExporting: boolean;
   isUpdating: boolean;
   showInstallOption: boolean;
-  discoveredSecretsCount: number;
-  totalSecretsCount: number;
-  onMagicTree: () => void;
-  onOpenSecrets: () => void;
-  onOpenLetter: () => void;
+  onOpenSupport: () => void;
   onShareApp: () => void;
   onSharePhoto: () => void;
   onInstallHomeScreen: () => void;
@@ -41,11 +35,7 @@ export const AppMenu: React.FC<AppMenuProps> = ({
   isExporting,
   isUpdating,
   showInstallOption,
-  discoveredSecretsCount,
-  totalSecretsCount,
-  onMagicTree,
-  onOpenSecrets,
-  onOpenLetter,
+  onOpenSupport,
   onShareApp,
   onSharePhoto,
   onInstallHomeScreen,
@@ -112,50 +102,6 @@ export const AppMenu: React.FC<AppMenuProps> = ({
               role="menuitem"
               onClick={() => {
                 onClose();
-                onMagicTree();
-              }}
-              className="flex w-full min-h-[44px] items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[14.5px] font-medium text-[#f7f0df] transition-colors hover:bg-white/10 active:bg-white/14 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
-            >
-              <Wand2 className="h-[18px] w-[18px] shrink-0 text-[#eccd7c]" />
-              <span>Zauberbaum</span>
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onClose();
-                onOpenSecrets();
-              }}
-              className="flex w-full min-h-[44px] items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[14.5px] font-medium text-[#f7f0df] transition-colors hover:bg-white/10 active:bg-white/14 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
-            >
-              <Sparkles className="h-[18px] w-[18px] shrink-0 text-[#eccd7c]" />
-              <span className="flex-1">Geheimnisse</span>
-              <span className="text-[12.5px] font-semibold tabular-nums text-[#f2d27d]/90">
-                {discoveredSecretsCount}/{totalSecretsCount}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onClose();
-                onOpenLetter();
-              }}
-              className="flex w-full min-h-[44px] items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[14.5px] font-medium text-[#f7f0df] transition-colors hover:bg-white/10 active:bg-white/14 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
-            >
-              <MailOpen className="h-[18px] w-[18px] shrink-0 text-[#eccd7c]" />
-              <span>Grußkarte lesen</span>
-            </button>
-
-            <div className="my-1.5 border-t border-[#e7ca80]/18" />
-
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onClose();
                 onShareApp();
               }}
               className="flex w-full min-h-[44px] items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[14.5px] font-medium text-[#f7f0df] transition-colors hover:bg-white/10 active:bg-white/14 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
@@ -193,9 +139,22 @@ export const AppMenu: React.FC<AppMenuProps> = ({
                 className="flex w-full min-h-[44px] items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[14.5px] font-medium text-[#f7f0df] transition-colors hover:bg-white/10 active:bg-white/14 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
               >
                 <Smartphone className="h-[18px] w-[18px] shrink-0 text-[#eccd7c]" />
-                <span>Symbol auf Startbildschirm</span>
+                <span>App auf Startbildschirm</span>
               </button>
             )}
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onClose();
+                onOpenSupport();
+              }}
+              className="flex w-full min-h-[44px] items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[14.5px] font-medium text-[#f7f0df] transition-colors hover:bg-white/10 active:bg-white/14 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
+            >
+              <Heart className="h-[18px] w-[18px] shrink-0 text-[#eccd7c]" />
+              <span>Kleines €-Dankeschön</span>
+            </button>
 
             <button
               type="button"

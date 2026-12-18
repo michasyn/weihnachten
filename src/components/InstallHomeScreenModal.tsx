@@ -71,7 +71,7 @@ export const InstallHomeScreenModal: React.FC<InstallHomeScreenModalProps> = ({
             id="install-homescreen-title"
             className="font-serif-festive text-[25px] leading-tight font-semibold text-[#fbf3df]"
           >
-            Symbol auf Startbildschirm
+            App auf Startbildschirm
           </h2>
           <p className="mt-1.5 text-[13px] leading-relaxed text-[#cfd9eb]/85">
             Speichere den Weihnachtsbaum-Simulator als Symbol – so lässt er sich wie eine App direkt öffnen.

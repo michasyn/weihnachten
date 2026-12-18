@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Trash2, Wand2 } from 'lucide-react';
 import { BaublePaletteId, DecorationTool, GarlandStyle, NatureVariant } from '../types';
 import { BAUBLE_PALETTES, GARLAND_LABELS, NATURE_OPTIONS } from '../scene/treeData';
 
@@ -19,6 +19,7 @@ interface DecorationBarProps {
   onSelectBaublePalette: (palette: BaublePaletteId) => void;
   onSelectNatureVariant: (variant: NatureVariant) => void;
   onCycleGarland: () => void;
+  onMagicTree: () => void;
   onReset: () => void;
 }
 
@@ -34,6 +35,7 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
   onSelectBaublePalette,
   onSelectNatureVariant,
   onCycleGarland,
+  onMagicTree,
   onReset,
 }) => {
   const [hintIndex, setHintIndex] = useState<number | null>(null);
@@ -310,6 +312,28 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
           aria-hidden="true"
         />
 
+        {/* Zauberbaum (Auto-decorate festive tree preset) */}
+        <button
+          type="button"
+          onClick={onMagicTree}
+          aria-label="Zauberbaum"
+          title="Zauberbaum"
+          className={`flex items-center justify-center rounded-xl text-[#eccd7c] transition-all duration-200 hover:bg-white/10 hover:text-[#fff3ca] active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+            vertical
+              ? 'h-[44px] w-[44px] shrink-0 [@media(max-height:520px)]:h-[32px] [@media(max-height:520px)]:w-[38px]'
+              : 'min-h-[48px] min-w-[36px] sm:min-w-[40px] flex-1 px-0.5 py-1.5'
+          }`}
+        >
+          <Wand2
+            className={
+              vertical
+                ? 'h-[20px] w-[20px] [@media(max-height:520px)]:h-[18px] [@media(max-height:520px)]:w-[18px]'
+                : 'h-[22px] w-[22px]'
+            }
+            aria-hidden="true"
+          />
+        </button>
+
         {/* Abschmücken (Trash icon at the far end — only active when tree is decorated) */}
         <button
           type="button"
@@ -323,8 +347,8 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
           title="Abschmücken"
           className={`flex items-center justify-center rounded-xl text-[#eccd7c] transition-all duration-200 hover:bg-white/10 hover:text-[#fff3ca] active:scale-95 disabled:pointer-events-none disabled:text-[#dde6f5]/35 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
             vertical
-              ? 'h-[44px] w-[44px] shrink-0 [@media(max-height:520px)]:h-[34px] [@media(max-height:520px)]:w-[38px]'
-              : 'min-h-[48px] min-w-[40px] flex-1 px-1 py-1.5'
+              ? 'h-[44px] w-[44px] shrink-0 [@media(max-height:520px)]:h-[32px] [@media(max-height:520px)]:w-[38px]'
+              : 'min-h-[48px] min-w-[36px] sm:min-w-[40px] flex-1 px-0.5 py-1.5'
           }`}
         >
           <span
@@ -448,8 +472,8 @@ const ToolButton: React.FC<ToolButtonProps> = ({
     title={label}
     className={`flex items-center justify-center rounded-xl transition-all duration-300 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
       vertical
-        ? 'h-[44px] w-[44px] shrink-0 [@media(max-height:520px)]:h-[34px] [@media(max-height:520px)]:w-[38px]'
-        : 'min-h-[48px] min-w-[40px] flex-1 px-1 py-1.5'
+        ? 'h-[44px] w-[44px] shrink-0 [@media(max-height:520px)]:h-[32px] [@media(max-height:520px)]:w-[38px]'
+        : 'min-h-[48px] min-w-[36px] sm:min-w-[40px] flex-1 px-0.5 py-1.5'
     } ${
       hinted
         ? 'bg-[#f5d57a]/30 text-[#fff7da] ring-1 ring-[#fbe18d]/90 shadow-[0_0_20px_rgba(246,217,131,0.62)]'

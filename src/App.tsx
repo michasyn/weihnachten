@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Maximize, Minimize, Music, Music2, Music4 } from 'lucide-react';
+import { Maximize, Minimize, Music, Music2, Music4, Sparkles } from 'lucide-react';
 import { MusicPlaybackState, soundEngine } from './audio/soundEngine';
 import { BACKGROUND_MUSIC_TRACKS, getSenderNameFromUrl } from './greetingConfig';
 import { AppMenu } from './components/AppMenu';
@@ -8,6 +8,7 @@ import { FestiveBanner } from './components/FestiveBanner';
 import { GreetingLetterModal } from './components/GreetingLetterModal';
 import { InstallHomeScreenModal } from './components/InstallHomeScreenModal';
 import { ShareGreetingModal } from './components/ShareGreetingModal';
+import { SupportModal } from './components/SupportModal';
 import { WelcomeOverlay } from './components/WelcomeOverlay';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import {
@@ -134,6 +135,7 @@ export default function App() {
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [installModalOpen, setInstallModalOpen] = useState(false);
   const [secretsModalOpen, setSecretsModalOpen] = useState(false);
+  const [supportModalOpen, setSupportModalOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [discoveredSecrets, setDiscoveredSecrets] = useState<SecretId[]>(() =>
     loadDiscoveredSecrets()
@@ -175,6 +177,8 @@ export default function App() {
   installModalOpenRef.current = installModalOpen;
   const secretsModalOpenRef = useRef<boolean>(secretsModalOpen);
   secretsModalOpenRef.current = secretsModalOpen;
+  const supportModalOpenRef = useRef<boolean>(supportModalOpen);
+  supportModalOpenRef.current = supportModalOpen;
   const menuOpenRef = useRef<boolean>(menuOpen);
   menuOpenRef.current = menuOpen;
   const immersiveFallbackRef = useRef<boolean>(immersiveFallback);
@@ -356,6 +360,7 @@ export default function App() {
         shareModalOpenRef.current ||
         installModalOpenRef.current ||
         secretsModalOpenRef.current ||
+        supportModalOpenRef.current ||
         menuOpenRef.current
       ) {
         return;
@@ -474,7 +479,8 @@ export default function App() {
         letterOpenRef.current ||
         shareModalOpenRef.current ||
         installModalOpenRef.current ||
-        secretsModalOpenRef.current;
+        secretsModalOpenRef.current ||
+        supportModalOpenRef.current;
       const targetFrameMs = modalCovering ? MODAL_FRAME_MS : MIN_FRAME_MS;
       if (!needsImmediateRender && now - lastRenderTime < targetFrameMs) {
         rafId = window.requestAnimationFrame(frame);
@@ -568,10 +574,10 @@ export default function App() {
 
   // Immediately resume full frame-rate render when a covering modal closes
   useEffect(() => {
-    if (!letterOpen && !shareModalOpen && !installModalOpen && !secretsModalOpen) {
+    if (!letterOpen && !shareModalOpen && !installModalOpen && !secretsModalOpen && !supportModalOpen) {
       wakeCanvasRef.current?.();
     }
-  }, [letterOpen, shareModalOpen, installModalOpen, secretsModalOpen]);
+  }, [letterOpen, shareModalOpen, installModalOpen, secretsModalOpen, supportModalOpen]);
 
   // Keep fullscreen state synced with native browser transitions & Escape in fallback mode
   useEffect(() => {
@@ -688,12 +694,6 @@ export default function App() {
       spawnSparkles(ambientRef.current, 200, 315, 10, now, '#ffe9a8');
     }
   }, [discoverSecret]);
-
-  const handleOpenLetterFromMenu = useCallback(() => {
-    soundEngine.playOpenLetter();
-    setScene((prev) => ({ ...prev, greetingOpened: true }));
-    setLetterOpen(true);
-  }, []);
 
   const handleMagicTree = useCallback(() => {
     const ambient = ambientRef.current;
@@ -845,6 +845,7 @@ export default function App() {
       shareModalOpenRef.current ||
       installModalOpenRef.current ||
       secretsModalOpenRef.current ||
+      supportModalOpenRef.current ||
       menuOpenRef.current
     ) {
       return;
@@ -871,6 +872,7 @@ export default function App() {
         shareModalOpen ||
         installModalOpen ||
         secretsModalOpen ||
+        supportModalOpen ||
         menuOpen
       ) {
         return;
@@ -1316,6 +1318,7 @@ export default function App() {
       shareModalOpen,
       installModalOpen,
       secretsModalOpen,
+      supportModalOpen,
       menuOpen,
       activeTool,
       baublePalette,
@@ -1331,7 +1334,7 @@ export default function App() {
       const outcome = await promptNativeInstall();
       if (outcome === 'accepted') {
         setInstallModalOpen(false);
-        showToast('Symbol wird auf dem Startbildschirm gespeichert');
+        showToast('App wird auf dem Startbildschirm gespeichert');
         return;
       }
       if (outcome === 'dismissed') {
@@ -1451,11 +1454,7 @@ export default function App() {
           isExporting={isExporting}
           isUpdating={isUpdatingApp}
           showInstallOption={!isInstalled}
-          discoveredSecretsCount={discoveredSecrets.length}
-          totalSecretsCount={CHRISTMAS_SECRETS.length}
-          onMagicTree={handleMagicTree}
-          onOpenSecrets={() => setSecretsModalOpen(true)}
-          onOpenLetter={handleOpenLetterFromMenu}
+          onOpenSupport={() => setSupportModalOpen(true)}
           onShareApp={() => setShareModalOpen(true)}
           onSharePhoto={handleShareOrSave}
           onInstallHomeScreen={handleInstallHomeScreen}
@@ -1463,9 +1462,28 @@ export default function App() {
         />
       )}
 
-      {/* Top-right floating action controls (3 Music-Note Track Buttons & Fullscreen) */}
+      {/* Top-right floating action controls (Secrets Counter, 3 Music-Note Track Buttons & Fullscreen) */}
       {started && (
-        <div className="pointer-events-none fixed top-0 right-0 z-30 flex items-center gap-2 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))]">
+        <div className="pointer-events-none fixed top-0 right-0 z-30 flex items-center gap-1.5 sm:gap-2 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))]">
+          {!immersiveFallback && (
+            <button
+              type="button"
+              onClick={() => setSecretsModalOpen(true)}
+              aria-label={`Weihnachts-Geheimnisse: ${discoveredSecrets.length} von ${CHRISTMAS_SECRETS.length} entdeckt`}
+              title="Geheimnisse anzeigen"
+              className={`pointer-events-auto flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 shadow-md transition-all duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+                discoveredSecrets.length >= CHRISTMAS_SECRETS.length
+                  ? 'bg-[#1a2f56]/92 border-[#f2d27d]/65 text-[#fff3ca] shadow-[0_0_12px_rgba(242,210,125,0.28)] hover:bg-[#223c6c]/95'
+                  : 'bg-[#0a172e]/90 border-[#e7ca80]/30 text-[#f7ecd5] hover:bg-[#13264a]/95'
+              }`}
+            >
+              <Sparkles className="h-[17px] w-[17px] shrink-0 text-[#eccd7c]" aria-hidden="true" />
+              <span className="text-[13px] font-semibold leading-none tabular-nums whitespace-nowrap">
+                {discoveredSecrets.length}/{CHRISTMAS_SECRETS.length}
+              </span>
+            </button>
+          )}
+
           {!immersiveFallback && (
             <div
               role="group"
@@ -1555,11 +1573,19 @@ export default function App() {
           garlandStyle={scene.garlandStyle}
           canReset={hasResettableState}
           vertical={isLandscape}
-          paused={letterOpen || shareModalOpen || installModalOpen || secretsModalOpen || menuOpen}
+          paused={
+            letterOpen ||
+            shareModalOpen ||
+            installModalOpen ||
+            secretsModalOpen ||
+            supportModalOpen ||
+            menuOpen
+          }
           onSelectTool={setActiveTool}
           onSelectBaublePalette={setBaublePalette}
           onSelectNatureVariant={setNatureVariant}
           onCycleGarland={handleCycleGarland}
+          onMagicTree={handleMagicTree}
           onReset={handleTrashReset}
         />
       )}
@@ -1596,6 +1622,12 @@ export default function App() {
         isInstallable={isInstallable}
         onNativeInstall={handleInstallHomeScreen}
         onClose={() => setInstallModalOpen(false)}
+      />
+
+      {/* Developer Thank-You / PayPal Support Modal */}
+      <SupportModal
+        open={supportModalOpen}
+        onClose={() => setSupportModalOpen(false)}
       />
     </main>
   );
