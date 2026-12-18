@@ -61,6 +61,7 @@ import {
   saveDiscoveredSecrets,
   SecretId,
 } from './secrets';
+import { useI18n } from './i18n';
 import {
   BaublePaletteId,
   DecorationTool,
@@ -71,13 +72,6 @@ import {
   SceneState,
   SkyMode,
 } from './types';
-
-const SHOOTING_STAR_WISHES = [
-  'Sternschnuppe gefangen – wünsch dir etwas!',
-  'Ein Weihnachtswunsch leuchtet am Himmel',
-  'Sternenzauber legt sich über den Baum',
-  'Möge dein Wunsch in Erfüllung gehen',
-];
 
 type FullscreenDocument = Document & {
   webkitFullscreenElement?: Element | null;
@@ -121,6 +115,10 @@ function hasAnyResettableItems(s: SceneState): boolean {
 }
 
 export default function App() {
+  const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ambientRef = useRef<RendererAmbientState | null>(null);
   const parallaxRef = useRef<ParallaxController | null>(null);
@@ -272,7 +270,7 @@ export default function App() {
         finaleTimer = window.setTimeout(() => {
           soundEngine.playAllLightsFinale();
         }, 180);
-        showFestiveBanner('Heiligabend-Glanz – alle Lichter erstrahlen!');
+        showFestiveBanner(tRef.current.banners.allLights);
       }
     } else if (litCount < scene.candles.length - 1) {
       allLightsSecretRef.current = false;
@@ -285,7 +283,7 @@ export default function App() {
       if (!fromMagicTree) {
         discoverSecret('angel-choir');
         triggerAngelVeil(ambientRef.current.magic, now);
-        showFestiveBanner('Ein himmlischer Engelschor erklingt!');
+        showFestiveBanner(tRef.current.banners.angelChoir);
       }
     } else if (angelCount < 3) {
       angelChoirSecretRef.current = false;
@@ -317,7 +315,7 @@ export default function App() {
         sleighTriggeredNow = true;
         triggerSleighFlyby(ambientRef.current.magic, now);
         soundEngine.playSleighFlyby();
-        showFestiveBanner('Schau zum Mond – der Weihnachtsschlitten fliegt vorbei!');
+        showFestiveBanner(tRef.current.banners.sleighFlyby);
       }
     }
 
@@ -648,7 +646,7 @@ export default function App() {
     }
 
     setImmersiveFallback(true);
-    showToast('Vollbild-Ansicht aktiviert');
+    showToast(tRef.current.toasts.fullscreenActivated);
   }, [showToast]);
 
   const handleOpenGreetingCard = useCallback(() => {
@@ -667,7 +665,7 @@ export default function App() {
       if (nextState.isPlaying && track) {
         showToast(track.label);
       } else {
-        showToast('Musik pausiert');
+        showToast(tRef.current.toasts.musicPaused);
       }
     },
     [showToast]
@@ -730,7 +728,8 @@ export default function App() {
       spawnSparkles(ambient, 200, 290, 14, now + 120, '#ffe79e');
       spawnSparkles(ambient, 200, 440, 14, now + 240, '#ffe9a8');
     }
-    showToast(`Zauberbaum: „${preset.styleLabel}“`, 2800);
+    const localizedTheme = tRef.current.magicTreeThemes[preset.themeIndex] ?? preset.styleLabel;
+    showToast(tRef.current.toasts.magicTreeApplied(localizedTheme), 2800);
   }, [showToast]);
 
   const handleAnimatedReset = useCallback(() => {
@@ -786,7 +785,9 @@ export default function App() {
       bannerTimerRef.current = null;
     }
     setFestiveBanner(null);
-    showToast(hasBulldozer ? 'Weihnachtsbaum wird abgeräumt' : 'Weihnachtsbaum zurückgesetzt');
+    showToast(
+      hasBulldozer ? tRef.current.toasts.treeClearing : tRef.current.toasts.treeReset
+    );
   }, [showToast]);
 
   const handleTrashReset = useCallback(() => {
@@ -799,7 +800,7 @@ export default function App() {
         // Ignore vibration errors on restricted devices
       }
     }
-    showToast('Schüttle dein Handy oder den Mauszeiger zum Abschmücken!', 3600);
+    showToast(tRef.current.toasts.shakeToReset, 3600);
   }, [showToast]);
 
   const handleResetAfterFire = useCallback(() => {
@@ -942,9 +943,9 @@ export default function App() {
                 gifts: [...prev.gifts, bonusGift],
               }));
               spawnSparkles(ambientRef.current, pos.x, pos.y - height * 0.45, 18, now, '#fff1b5');
-              showToast('Ho ho ho! Ein magisches Wackel-Geschenk – tipp es mal an!', 3400);
+              showToast(tRef.current.toasts.santaWiggleGift, 3400);
             } else {
-              showToast('Ho ho ho! Frohe Weihnachten!');
+              showToast(tRef.current.toasts.santaHoHoHo);
             }
           }
           return;
@@ -970,7 +971,8 @@ export default function App() {
         if (caughtStar) {
           discoverSecret('shooting-star');
           soundEngine.playShootingStarWish();
-          const wish = SHOOTING_STAR_WISHES[wishIndexRef.current % SHOOTING_STAR_WISHES.length];
+          const wishes = tRef.current.shootingStarWishes;
+          const wish = wishes[wishIndexRef.current % wishes.length];
           wishIndexRef.current += 1;
           showFestiveBanner(wish);
           return;
@@ -995,11 +997,11 @@ export default function App() {
         soundEngine.playMoonSnowToggle(nextSkyMode);
         if (nextSkyMode === 'aurora') {
           discoverSecret('moon-aurora');
-          showToast('Polarlicht am Nachthimmel');
+          showToast(tRef.current.toasts.skyAurora);
         } else if (nextSkyMode === 'heavy-snow') {
-          showToast('Intensiver Schneefall');
+          showToast(tRef.current.toasts.skyHeavySnow);
         } else {
-          showToast('Leichter Schneefall');
+          showToast(tRef.current.toasts.skyLightSnow);
         }
 
         if (ambientRef.current) {
@@ -1060,8 +1062,8 @@ export default function App() {
             }
             showToast(
               toy === 'gingerbread'
-                ? 'Überraschung! Sternenregen vom Lebkuchenmann!'
-                : 'Überraschung! Sternenregen vom Weihnachts-Teddy!',
+                ? tRef.current.toasts.surpriseGingerbread
+                : tRef.current.toasts.surpriseTeddy,
               2800
             );
           }
@@ -1129,7 +1131,7 @@ export default function App() {
               discoverSecret('tree-fire');
               soundEngine.stopGrandAngelChoir(380);
               soundEngine.playTreeFireIgnite();
-              showToast('Oh nein! Zu schnell angezündet – der Baum brennt!');
+              showToast(tRef.current.toasts.treeOnFire);
             }
           }
         } else {
@@ -1155,7 +1157,7 @@ export default function App() {
         if (summoned) {
           soundEngine.playSnowmanPop();
           spawnSparkles(ambientRef.current, 72, 524, 14, now, '#d8f3ff');
-          showToast('Huch! Ein frecher Schneemann schaut hervor!');
+          showToast(tRef.current.toasts.cheekySnowman);
           return;
         }
       }
@@ -1169,7 +1171,7 @@ export default function App() {
       ) {
         const branchHit = resolveTreeDecorationPoint(x, y);
         if (!branchHit) {
-          showToast('Tippe direkt auf den Weihnachtsbaum');
+          showToast(tRef.current.toasts.tapOnTree);
           return;
         }
         const placeX = branchHit.x;
@@ -1273,7 +1275,7 @@ export default function App() {
 
       if (activeTool === 'gift') {
         if (!isInGiftZone(x, y) && y < 485) {
-          showToast('Tippe in den Schnee unter dem Baum');
+          showToast(tRef.current.toasts.tapInSnow);
           return;
         }
 
@@ -1309,7 +1311,7 @@ export default function App() {
 
       // 5. No decoration selected: tapping on the tree gently reminds the user to pick an ornament
       if (activeTool === null && resolveTreeDecorationPoint(x, y)) {
-        showToast('Wähle einen Baumschmuck aus!');
+        showToast(tRef.current.toasts.selectOrnamentFirst);
       }
     },
     [
@@ -1334,7 +1336,7 @@ export default function App() {
       const outcome = await promptNativeInstall();
       if (outcome === 'accepted') {
         setInstallModalOpen(false);
-        showToast('App wird auf dem Startbildschirm gespeichert');
+        showToast(tRef.current.toasts.installSaving);
         return;
       }
       if (outcome === 'dismissed') {
@@ -1347,12 +1349,12 @@ export default function App() {
   const handleUpdateApp = useCallback(async () => {
     if (isUpdatingApp) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      showToast('Keine Internetverbindung – bitte später erneut versuchen');
+      showToast(tRef.current.toasts.offlineUpdate);
       return;
     }
 
     setIsUpdatingApp(true);
-    showToast('App wird aktualisiert …');
+    showToast(tRef.current.toasts.updatingApp);
 
     try {
       if ('serviceWorker' in navigator) {
@@ -1388,7 +1390,7 @@ export default function App() {
 
     try {
       const blob = await exportSceneToPngBlob(sceneRef.current, ambientRef.current);
-      const fileName = 'mein-weihnachtsbaum.png';
+      const fileName = tRef.current.toasts.photoFileName;
       const file = new File([blob], fileName, { type: 'image/png' });
 
       const nav = navigator as Navigator & {
@@ -1398,8 +1400,8 @@ export default function App() {
       if (typeof nav.share === 'function' && typeof nav.canShare === 'function') {
         const shareData: ShareData = {
           files: [file],
-          title: 'Mein Weihnachtsbaum',
-          text: 'Frohe Weihnachten! Schau mal, wie ich meinen Weihnachtsbaum geschmückt habe.',
+          title: tRef.current.toasts.photoShareTitle,
+          text: tRef.current.toasts.photoShareText,
         };
         if (nav.canShare(shareData)) {
           try {
@@ -1425,9 +1427,9 @@ export default function App() {
       link.click();
       document.body.removeChild(link);
       window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-      showToast('Bild als mein-weihnachtsbaum.png gespeichert');
+      showToast(tRef.current.toasts.photoSaved(fileName));
     } catch {
-      showToast('Bild konnte nicht erstellt werden');
+      showToast(tRef.current.toasts.photoError);
     } finally {
       setIsExporting(false);
     }
@@ -1441,7 +1443,7 @@ export default function App() {
       <canvas
         ref={canvasRef}
         onPointerDown={handleCanvasPointerDown}
-        aria-label="Interaktiver Weihnachtsbaum in einer Winterlandschaft"
+        aria-label={t.meta.canvasAriaLabel}
         className="block h-full w-full touch-none cursor-pointer"
       />
 
@@ -1469,8 +1471,11 @@ export default function App() {
             <button
               type="button"
               onClick={() => setSecretsModalOpen(true)}
-              aria-label={`Weihnachts-Geheimnisse: ${discoveredSecrets.length} von ${CHRISTMAS_SECRETS.length} entdeckt`}
-              title="Geheimnisse anzeigen"
+              aria-label={t.secrets.buttonAriaLabel(
+                discoveredSecrets.length,
+                CHRISTMAS_SECRETS.length
+              )}
+              title={t.secrets.buttonTitle}
               className={`pointer-events-auto flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 shadow-md transition-all duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
                 discoveredSecrets.length >= CHRISTMAS_SECRETS.length
                   ? 'bg-[#1a2f56]/92 border-[#f2d27d]/65 text-[#fff3ca] shadow-[0_0_12px_rgba(242,210,125,0.28)] hover:bg-[#223c6c]/95'
@@ -1487,28 +1492,23 @@ export default function App() {
           {!immersiveFallback && (
             <div
               role="group"
-              aria-label="Hintergrundmusik auswählen"
+              aria-label={t.controls.musicGroupAriaLabel}
               className="pointer-events-auto flex h-11 items-center gap-0.5 rounded-full bg-[#0a172e]/90 border border-[#e7ca80]/30 p-[3px] shadow-md"
             >
               {BACKGROUND_MUSIC_TRACKS.map((track, index) => {
                 const isActive = musicState.isPlaying && musicState.activeTrackIndex === index;
                 const NoteIcon = index === 0 ? Music2 : index === 1 ? Music : Music4;
+                const trackActionLabel = isActive
+                  ? t.controls.pauseTrack(track.label)
+                  : t.controls.playTrack(track.label);
                 return (
                   <button
                     key={track.id}
                     type="button"
                     onClick={() => handleSelectMusicTrack(index)}
                     aria-pressed={isActive}
-                    aria-label={
-                      isActive
-                        ? `${track.label} pausieren`
-                        : `${track.label} abspielen`
-                    }
-                    title={
-                      isActive
-                        ? `${track.label} pausieren`
-                        : `${track.label} abspielen`
-                    }
+                    aria-label={trackActionLabel}
+                    title={trackActionLabel}
                     className={`relative flex h-[38px] w-[38px] items-center justify-center rounded-full transition-all duration-200 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
                       isActive
                         ? 'bg-[#e7ca80]/26 text-[#fff3ca] ring-1 ring-[#f2d27d]/80 shadow-[0_0_12px_rgba(242,210,125,0.35)]'
@@ -1533,8 +1533,8 @@ export default function App() {
             type="button"
             onClick={handleToggleFullscreen}
             aria-pressed={isFullscreen}
-            aria-label={isFullscreen ? 'Vollbildmodus beenden' : 'Vollbildmodus aktivieren'}
-            title={isFullscreen ? 'Vollbildmodus beenden' : 'Vollbildmodus aktivieren'}
+            aria-label={isFullscreen ? t.controls.exitFullscreen : t.controls.enterFullscreen}
+            title={isFullscreen ? t.controls.exitFullscreen : t.controls.enterFullscreen}
             className={`pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full border shadow-md transition-all duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
               isFullscreen
                 ? 'bg-[#253147]/92 border-[#f2d27d]/65 text-[#fff3ca] shadow-[0_0_12px_rgba(242,210,125,0.3)] hover:bg-[#2f3e59]/95'

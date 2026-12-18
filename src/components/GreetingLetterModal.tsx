@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
-import { GREETING_TEXT, GREETING_TITLE } from '../greetingConfig';
+import { useI18n } from '../i18n';
 
 interface GreetingLetterModalProps {
   open: boolean;
@@ -13,6 +13,8 @@ export const GreetingLetterModal: React.FC<GreetingLetterModalProps> = ({
   senderName,
   onClose,
 }) => {
+  const { t } = useI18n();
+
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -23,8 +25,6 @@ export const GreetingLetterModal: React.FC<GreetingLetterModalProps> = ({
   }, [open, onClose]);
 
   if (!open) return null;
-
-  const paragraphs = GREETING_TEXT.split(/\n\s*\n/).filter(Boolean);
 
   return (
     <div
@@ -47,7 +47,7 @@ export const GreetingLetterModal: React.FC<GreetingLetterModalProps> = ({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Grußkarte schließen"
+          aria-label={t.letter.closeAriaLabel}
           className="absolute top-3.5 right-3.5 z-10 flex h-11 w-11 items-center justify-center rounded-full text-[#6f5734] transition-colors hover:bg-[#e8dac0]/70 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#9e7428] cursor-pointer"
         >
           <X className="h-5 w-5" />
@@ -71,11 +71,11 @@ export const GreetingLetterModal: React.FC<GreetingLetterModalProps> = ({
           id="letter-title"
           className="font-storybook text-center text-[2rem] leading-tight font-semibold text-[#7d1d29] mb-5 [text-wrap:balance]"
         >
-          {GREETING_TITLE}
+          {t.letter.title}
         </h2>
 
         <div className="space-y-4 font-storybook text-[19px] leading-[1.6] text-[#33271c]">
-          {paragraphs.map((para, index) => (
+          {t.letter.paragraphs.map((para, index) => (
             <p key={index} className="whitespace-pre-line">
               {para}
             </p>
@@ -84,7 +84,7 @@ export const GreetingLetterModal: React.FC<GreetingLetterModalProps> = ({
 
         <div className="mt-7 pt-4 border-t border-[#c99f4c]/30 text-right">
           <p className="font-storybook italic text-[20px] font-medium text-[#7d1d29]">
-            Herzliche Grüße, {senderName}
+            {t.letter.closing(senderName)}
           </p>
         </div>
 
@@ -94,7 +94,7 @@ export const GreetingLetterModal: React.FC<GreetingLetterModalProps> = ({
             onClick={onClose}
             className="min-h-[44px] rounded-xl bg-[#7d1d29] px-7 py-2.5 text-[14px] font-medium text-[#fcf6ea] shadow-sm transition-transform duration-150 hover:bg-[#932433] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7d1d29] cursor-pointer whitespace-nowrap"
           >
-            Schließen
+            {t.letter.closeButton}
           </button>
         </div>
       </div>

@@ -2,6 +2,7 @@ import { GarlandStyle, PlacedGift, PlacedOrnament } from '../types';
 import { clampGiftPosition, getTreeHalfWidthAtY, GIFT_STYLES, TREE_CENTER_X } from './treeData';
 
 export interface MagicTreeDecorResult {
+  themeIndex: 0 | 1 | 2 | 3;
   styleLabel: string;
   ornaments: PlacedOrnament[];
   gifts: PlacedGift[];
@@ -254,6 +255,7 @@ export function buildMagicTreeDecorations(now: number, presetIndex: number): Mag
   });
 
   return {
+    themeIndex: theme as 0 | 1 | 2 | 3,
     styleLabel,
     ornaments,
     gifts,

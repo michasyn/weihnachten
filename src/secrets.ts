@@ -1,3 +1,5 @@
+import type { CountdownCopy } from './i18n/types';
+
 export type SecretId =
   | 'moon-aurora'
   | 'shooting-star'
@@ -113,25 +115,40 @@ export interface ChristmasCountdownInfo {
   isHoliday: boolean;
 }
 
+const DEFAULT_COUNTDOWN_COPY: CountdownCopy = {
+  christmasEveHeadline: 'Heute ist Heiligabend!',
+  christmasEveDetail: 'Wundervolle & lichterfüllte Weihnachten',
+  christmasDaysHeadline: 'Frohe Weihnachten!',
+  christmasDaysDetail: 'Genieße die gemütlichen Festtage',
+  formatDaysHeadline: (days) => `Noch ${days} ${days === 1 ? 'Tag' : 'Tage'}`,
+  formatDaysDetail: (hours, minutes) => `${hours} Std. · ${minutes} Min. bis zur Heiligen Nacht`,
+  formatHoursHeadline: (hours, minutes) =>
+    hours > 0 ? `Noch ${hours} Std., ${minutes} Min.` : `Noch ${minutes} Min.`,
+  hoursDetail: 'Bis zur Heiligen Nacht',
+};
+
 /**
- * Computes a warm German countdown to Christmas Eve (24. Dezember, local time).
+ * Computes a localized countdown to Christmas Eve (December 24, 00:00 local time).
  */
-export function getChristmasCountdown(now: Date = new Date()): ChristmasCountdownInfo {
+export function getChristmasCountdown(
+  now: Date = new Date(),
+  copy: CountdownCopy = DEFAULT_COUNTDOWN_COPY
+): ChristmasCountdownInfo {
   const month = now.getMonth(); // 0-indexed (11 = December)
   const day = now.getDate();
 
   if (month === 11 && day === 24) {
     return {
-      headline: 'Heute ist Heiligabend!',
-      detail: 'Wundervolle & lichterfüllte Weihnachten',
+      headline: copy.christmasEveHeadline,
+      detail: copy.christmasEveDetail,
       isHoliday: true,
     };
   }
 
   if (month === 11 && (day === 25 || day === 26)) {
     return {
-      headline: 'Frohe Weihnachten!',
-      detail: 'Genieße die gemütlichen Festtage',
+      headline: copy.christmasDaysHeadline,
+      detail: copy.christmasDaysDetail,
       isHoliday: true,
     };
   }
@@ -145,17 +162,16 @@ export function getChristmasCountdown(now: Date = new Date()): ChristmasCountdow
   const minutes = totalMinutes % 60;
 
   if (days >= 1) {
-    const dayLabel = days === 1 ? 'Tag' : 'Tage';
     return {
-      headline: `Noch ${days} ${dayLabel}`,
-      detail: `${hours} Std. · ${minutes} Min. bis zur Heiligen Nacht`,
+      headline: copy.formatDaysHeadline(days),
+      detail: copy.formatDaysDetail(hours, minutes),
       isHoliday: false,
     };
   }
 
   return {
-    headline: hours > 0 ? `Noch ${hours} Std., ${minutes} Min.` : `Noch ${minutes} Min.`,
-    detail: 'Bis zur Heiligen Nacht',
+    headline: copy.formatHoursHeadline(hours, minutes),
+    detail: copy.hoursDetail,
     isHoliday: false,
   };
 }

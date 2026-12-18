@@ -1,5 +1,5 @@
 import React from 'react';
-import { GREETING_TITLE } from '../greetingConfig';
+import { useI18n } from '../i18n';
 
 interface WelcomeOverlayProps {
   senderName: string;
@@ -7,6 +7,8 @@ interface WelcomeOverlayProps {
 }
 
 export const WelcomeOverlay: React.FC<WelcomeOverlayProps> = ({ senderName, onOpen }) => {
+  const { t } = useI18n();
+
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#060f22]/72"
@@ -36,28 +38,27 @@ export const WelcomeOverlay: React.FC<WelcomeOverlayProps> = ({ senderName, onOp
           </svg>
         </div>
 
-        <p className="text-[12px] font-medium tracking-[0.16em] text-[#e8cb82]/85 mb-2 [@media(max-height:460px)]:mb-1">
-          Ein Weihnachtsgruß von {senderName}
+        <p className="text-[12px] font-medium tracking-[0.14em] text-[#e8cb82]/85 mb-2 [@media(max-height:460px)]:mb-1">
+          {t.welcome.greetingFrom(senderName)}
         </p>
 
         <h1
           id="welcome-heading"
           className="font-storybook text-[2.35rem] leading-[1.08] font-semibold text-[#fdf6e7] tracking-wide mb-4 [text-wrap:balance] [@media(max-height:460px)]:mb-2 [@media(max-height:460px)]:text-[1.85rem]"
         >
-          {GREETING_TITLE}
+          {t.welcome.title}
         </h1>
 
         <p className="text-[14.5px] leading-relaxed text-[#dbe4f3]/88 mb-7 [@media(max-height:460px)]:mb-4 [@media(max-height:460px)]:text-[13.5px]">
-          Zünde die Kerzen an, schmücke den Baum nach Herzenslust und entdecke das goldene Geschenk
-          darunter.
+          {t.welcome.intro}
         </p>
 
         <button
           type="button"
           onClick={onOpen}
-          className="w-full min-h-[48px] rounded-2xl bg-gradient-to-b from-[#eed082] to-[#cfa042] px-4 py-3 text-[14.5px] sm:text-[15px] font-semibold text-[#1b1407] shadow-[0_8px_24px_rgba(222,175,72,0.3)] transition-transform duration-150 hover:brightness-105 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5da91] cursor-pointer whitespace-nowrap"
+          className="w-full min-h-[48px] rounded-2xl bg-gradient-to-b from-[#eed082] to-[#cfa042] px-4 py-3 text-[14.5px] sm:text-[15px] leading-snug font-semibold text-[#1b1407] shadow-[0_8px_24px_rgba(222,175,72,0.3)] transition-transform duration-150 hover:brightness-105 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5da91] cursor-pointer"
         >
-          Weihnachtsbaum-Simulator starten
+          {t.welcome.startButton}
         </button>
       </div>
     </div>

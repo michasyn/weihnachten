@@ -12,13 +12,15 @@ function splitBannerLines(message: string): string[] {
   const trimmed = message.trim();
   if (trimmed.length <= 22) return [trimmed];
 
-  // Prefer breaking cleanly right after an en-dash when both halves fit cleanly along the ribbon
-  const dashIdx = trimmed.indexOf(' – ');
-  if (dashIdx !== -1) {
-    const left = trimmed.slice(0, dashIdx + 2).trim();
-    const right = trimmed.slice(dashIdx + 3).trim();
-    if (left.length <= 28 && right.length <= 39) {
-      return [left, right];
+  // Prefer breaking cleanly right after an en-dash, em-dash, or colon when both halves fit cleanly along the ribbon
+  for (const sep of [' – ', ' — ', ': ']) {
+    const sepIdx = trimmed.indexOf(sep);
+    if (sepIdx !== -1) {
+      const left = trimmed.slice(0, sepIdx + sep.length - 1).trim();
+      const right = trimmed.slice(sepIdx + sep.length).trim();
+      if (left.length <= 28 && right.length <= 39) {
+        return [left, right];
+      }
     }
   }
 

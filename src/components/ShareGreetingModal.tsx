@@ -5,6 +5,7 @@ import {
   MAX_SENDER_NAME_LENGTH,
   sanitizeSenderName,
 } from '../greetingConfig';
+import { useI18n } from '../i18n';
 
 interface ShareGreetingModalProps {
   open: boolean;
@@ -46,6 +47,7 @@ export const ShareGreetingModal: React.FC<ShareGreetingModalProps> = ({
   onClose,
   onNotify,
 }) => {
+  const { t } = useI18n();
   const [nameInput, setNameInput] = useState('');
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
@@ -76,7 +78,7 @@ export const ShareGreetingModal: React.FC<ShareGreetingModalProps> = ({
 
   const cleanedName = sanitizeSenderName(nameInput);
   const hasName = cleanedName.length > 0;
-  const previewName = hasName ? cleanedName : 'Dein Name';
+  const previewName = hasName ? cleanedName : t.share.defaultPreviewName;
   const shareUrl = hasName ? buildPersonalGreetingUrl(cleanedName) : '';
   const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
@@ -95,9 +97,9 @@ export const ShareGreetingModal: React.FC<ShareGreetingModalProps> = ({
         setCopied(false);
         copyTimerRef.current = null;
       }, 2200);
-      onNotify('Persönlicher Gruß-Link kopiert');
+      onNotify(t.share.toastCopied);
     } else {
-      onNotify('Link konnte nicht kopiert werden');
+      onNotify(t.share.toastCopyFailed);
     }
   };
 
@@ -109,8 +111,8 @@ export const ShareGreetingModal: React.FC<ShareGreetingModalProps> = ({
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: `Ein Weihnachtsgruß von ${cleanedName}`,
-          text: `Frohe Weihnachten! ${cleanedName} hat dir einen interaktiven Weihnachtsbaum geschickt:`,
+          title: t.share.nativeShareTitle(cleanedName),
+          text: t.share.nativeShareText(cleanedName),
           url: shareUrl,
         });
         onClose();
@@ -134,7 +136,7 @@ export const ShareGreetingModal: React.FC<ShareGreetingModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="animate-gentle-fade-up relative w-full max-w-[360px] rounded-3xl bg-[#0e1e3a]/97 border border-[#e7ca80]/32 px-6 py-7 text-[#f7f1e3] shadow-[0_24px_60px_rgba(3,8,20,0.72)]">
+      <div className="animate-gentle-fade-up relative w-full max-w-[360px] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl bg-[#0e1e3a]/97 border border-[#e7ca80]/32 px-6 py-7 text-[#f7f1e3] shadow-[0_24px_60px_rgba(3,8,20,0.72)]">
         {/* Delicate gold inner hairline frame */}
         <div
           aria-hidden="true"
@@ -145,7 +147,7 @@ export const ShareGreetingModal: React.FC<ShareGreetingModalProps> = ({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Schließen"
+          aria-label={t.share.closeAriaLabel}
           className="absolute top-3 right-3 z-10 flex h-11 w-11 items-center justify-center rounded-full text-[#d9e2f2]/75 transition-colors hover:bg-white/10 hover:text-[#fdf6e7] active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
         >
           <X className="h-5 w-5" />
@@ -153,20 +155,20 @@ export const ShareGreetingModal: React.FC<ShareGreetingModalProps> = ({
 
         <h2
           id="share-dialog-title"
-          className="font-storybook text-center text-[1.75rem] leading-tight font-semibold text-[#fdf6e7] mb-2 pr-4 pl-4"
+          className="font-storybook text-center text-[1.75rem] leading-tight font-semibold text-[#fdf6e7] mb-2 pr-4 pl-4 [text-wrap:balance]"
         >
-          Weihnachtsgruß weiterleiten
+          {t.share.title}
         </h2>
 
         <p className="text-center text-[13.5px] leading-relaxed text-[#cfd9eb]/85 mb-5">
-          Trage deinen Namen ein und teile den Link mit Familie und Freunden.
+          {t.share.subtitle}
         </p>
 
         <label
           htmlFor="sender-name-input"
           className="block text-[12px] font-medium tracking-[0.08em] text-[#e8cb82]/90 mb-1.5"
         >
-          Dein Name
+          {t.share.nameLabel}
         </label>
         <input
           ref={inputRef}
@@ -188,7 +190,7 @@ export const ShareGreetingModal: React.FC<ShareGreetingModalProps> = ({
             }
           }}
           maxLength={MAX_SENDER_NAME_LENGTH}
-          placeholder="z. B. Anna oder Familie Müller"
+          placeholder={t.share.namePlaceholder}
           autoComplete="name"
           className="w-full min-h-[46px] rounded-xl border border-[#e7ca80]/35 bg-[#071326] px-3.5 py-2.5 text-[15px] text-[#fdf6e7] placeholder:text-[#9eb0cc]/55 focus:border-[#f2d27d] focus:outline-none focus:ring-2 focus:ring-[#f2d27d]/30"
         />
@@ -196,14 +198,14 @@ export const ShareGreetingModal: React.FC<ShareGreetingModalProps> = ({
         {/* Compact live preview of how the recipient will see the greeting */}
         <div className="mt-4 rounded-xl border border-[#e7ca80]/20 bg-[#08152b]/90 px-3.5 py-3 text-center">
           <p className="text-[11px] uppercase tracking-[0.14em] text-[#9eb0cc]/75 mb-1">
-            Vorschau
+            {t.share.previewLabel}
           </p>
           <p className="text-[12.5px] font-medium text-[#e8cb82]">
-            Ein Weihnachtsgruß von{' '}
+            {t.share.previewFromPrefix}{' '}
             <span className={hasName ? 'text-[#fff4cc]' : 'italic opacity-70'}>{previewName}</span>
           </p>
           <p className="font-storybook italic text-[17px] text-[#f7ecd5]/90 mt-0.5">
-            Herzliche Grüße,{' '}
+            {t.share.previewClosingPrefix}{' '}
             <span className={hasName ? 'text-[#fff4cc]' : 'opacity-65'}>{previewName}</span>
           </p>
         </div>
@@ -218,8 +220,8 @@ export const ShareGreetingModal: React.FC<ShareGreetingModalProps> = ({
                 disabled={!hasName}
                 className="flex w-full min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-[#eed082] to-[#cfa042] px-4 py-2.5 text-[14.5px] font-semibold text-[#1b1407] shadow-[0_6px_18px_rgba(222,175,72,0.28)] transition-all duration-150 hover:brightness-105 active:scale-[0.98] disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5da91] cursor-pointer"
               >
-                <Share2 className="h-[18px] w-[18px]" />
-                <span>Link teilen</span>
+                <Share2 className="h-[18px] w-[18px] shrink-0" />
+                <span>{t.share.shareLinkButton}</span>
               </button>
 
               <button
@@ -230,13 +232,13 @@ export const ShareGreetingModal: React.FC<ShareGreetingModalProps> = ({
               >
                 {copied ? (
                   <>
-                    <Check className="h-[17px] w-[17px] text-[#f2d27d]" />
-                    <span>Link kopiert</span>
+                    <Check className="h-[17px] w-[17px] shrink-0 text-[#f2d27d]" />
+                    <span>{t.share.linkCopiedButton}</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="h-[17px] w-[17px]" />
-                    <span>Link kopieren</span>
+                    <Copy className="h-[17px] w-[17px] shrink-0" />
+                    <span>{t.share.copyLinkButton}</span>
                   </>
                 )}
               </button>
@@ -250,13 +252,13 @@ export const ShareGreetingModal: React.FC<ShareGreetingModalProps> = ({
             >
               {copied ? (
                 <>
-                  <Check className="h-[18px] w-[18px]" />
-                  <span>Link kopiert</span>
+                  <Check className="h-[18px] w-[18px] shrink-0" />
+                  <span>{t.share.linkCopiedButton}</span>
                 </>
               ) : (
                 <>
-                  <Copy className="h-[18px] w-[18px]" />
-                  <span>Persönlichen Link kopieren</span>
+                  <Copy className="h-[18px] w-[18px] shrink-0" />
+                  <span>{t.share.copyPersonalLinkButton}</span>
                 </>
               )}
             </button>

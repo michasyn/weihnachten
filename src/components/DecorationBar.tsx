@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Trash2, Wand2 } from 'lucide-react';
 import { BaublePaletteId, DecorationTool, GarlandStyle, NatureVariant } from '../types';
-import { BAUBLE_PALETTES, GARLAND_LABELS, NATURE_OPTIONS } from '../scene/treeData';
+import { useI18n } from '../i18n';
+import { BAUBLE_PALETTES, NATURE_OPTIONS } from '../scene/treeData';
 
 const IDLE_HINT_DELAY_MS = 7000;
 const HINT_STEP_MS = 380;
@@ -38,6 +39,7 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
   onMagicTree,
   onReset,
 }) => {
+  const { t } = useI18n();
   const [hintIndex, setHintIndex] = useState<number | null>(null);
   const [trashWiggleTick, setTrashWiggleTick] = useState(0);
 
@@ -92,7 +94,7 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
     >
       {/* Slim, icon-focused decoration toolbar with Abschmücken at the far end */}
       <nav
-        aria-label="Baumschmuck auswählen"
+        aria-label={t.toolbar.navAriaLabel}
         className={
           vertical
             ? 'pointer-events-auto flex max-h-full flex-col items-center justify-center gap-0.5 overflow-y-auto rounded-2xl bg-[#0a172e]/93 border border-[#e7ca80]/26 px-1.5 py-1.5 shadow-[0_12px_36px_rgba(3,8,20,0.58)] [@media(max-height:520px)]:px-1 [@media(max-height:520px)]:py-1'
@@ -101,7 +103,7 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
       >
         {/* Kugeln */}
         <ToolButton
-          label="Kugeln"
+          label={t.toolbar.baubles}
           active={activeTool === 'bauble'}
           hinted={hintIndex === 0}
           vertical={vertical}
@@ -133,7 +135,7 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
 
         {/* Natur (Zapfen, Beeren, Äpfel, Eicheln) */}
         <ToolButton
-          label="Natur"
+          label={t.toolbar.nature}
           active={activeTool === 'nature'}
           hinted={hintIndex === 1}
           vertical={vertical}
@@ -166,7 +168,7 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
 
         {/* Engel */}
         <ToolButton
-          label="Engel"
+          label={t.toolbar.angel}
           active={activeTool === 'angel'}
           hinted={hintIndex === 2}
           vertical={vertical}
@@ -200,7 +202,7 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
 
         {/* Schleifen */}
         <ToolButton
-          label="Schleifen"
+          label={t.toolbar.bows}
           active={activeTool === 'bow'}
           hinted={hintIndex === 3}
           vertical={vertical}
@@ -227,7 +229,7 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
 
         {/* Girlanden (direct cycle on tap) */}
         <ToolButton
-          label={GARLAND_LABELS[garlandStyle]}
+          label={t.toolbar.garlandLabels[garlandStyle]}
           active={garlandStyle > 0}
           hinted={hintIndex === 4}
           vertical={vertical}
@@ -274,7 +276,7 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
 
         {/* Geschenke */}
         <ToolButton
-          label="Geschenke"
+          label={t.toolbar.gifts}
           active={activeTool === 'gift'}
           hinted={hintIndex === 5}
           vertical={vertical}
@@ -316,8 +318,8 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
         <button
           type="button"
           onClick={onMagicTree}
-          aria-label="Zauberbaum"
-          title="Zauberbaum"
+          aria-label={t.toolbar.magicTree}
+          title={t.toolbar.magicTree}
           className={`flex items-center justify-center rounded-xl text-[#eccd7c] transition-all duration-200 hover:bg-white/10 hover:text-[#fff3ca] active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
             vertical
               ? 'h-[44px] w-[44px] shrink-0 [@media(max-height:520px)]:h-[32px] [@media(max-height:520px)]:w-[38px]'
@@ -343,8 +345,8 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
             setTrashWiggleTick((n) => n + 1);
             onReset();
           }}
-          aria-label="Abschmücken"
-          title="Abschmücken"
+          aria-label={t.toolbar.resetTree}
+          title={t.toolbar.resetTree}
           className={`flex items-center justify-center rounded-xl text-[#eccd7c] transition-all duration-200 hover:bg-white/10 hover:text-[#fff3ca] active:scale-95 disabled:pointer-events-none disabled:text-[#dde6f5]/35 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
             vertical
               ? 'h-[44px] w-[44px] shrink-0 [@media(max-height:520px)]:h-[32px] [@media(max-height:520px)]:w-[38px]'
@@ -376,18 +378,19 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
               : 'pointer-events-auto order-1 mb-2 flex items-center gap-1 rounded-2xl bg-[#0a172e]/93 border border-[#e8cf8a]/28 px-2 py-1.5 shadow-lg'
           }
           role="radiogroup"
-          aria-label="Kugelstil wählen"
+          aria-label={t.toolbar.baubleStyleAriaLabel}
         >
           {BAUBLE_PALETTES.map((pal) => {
             const selected = baublePalette === pal.id;
+            const palLabel = t.toolbar.baublePalettes[pal.id];
             return (
               <button
                 key={pal.id}
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                aria-label={pal.label}
-                title={pal.label}
+                aria-label={palLabel}
+                title={palLabel}
                 onClick={() => onSelectBaublePalette(pal.id)}
                 className={`flex items-center justify-center rounded-full transition-transform duration-150 active:scale-90 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
                   vertical
@@ -418,18 +421,19 @@ export const DecorationBar: React.FC<DecorationBarProps> = ({
               : 'pointer-events-auto order-1 mb-2 flex items-center gap-1 rounded-2xl bg-[#0a172e]/93 border border-[#e8cf8a]/28 px-2 py-1.5 shadow-lg'
           }
           role="radiogroup"
-          aria-label="Naturschmuck wählen"
+          aria-label={t.toolbar.natureStyleAriaLabel}
         >
           {NATURE_OPTIONS.map((opt) => {
             const selected = natureVariant === opt.id;
+            const optLabel = t.toolbar.natureOptions[opt.id];
             return (
               <button
                 key={opt.id}
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                aria-label={opt.label}
-                title={opt.label}
+                aria-label={optLabel}
+                title={optLabel}
                 onClick={() => onSelectNatureVariant(opt.id)}
                 className={`flex items-center justify-center rounded-full transition-transform duration-150 active:scale-90 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
                   vertical

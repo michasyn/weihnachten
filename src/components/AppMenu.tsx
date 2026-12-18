@@ -3,6 +3,8 @@ import {
   Calendar,
   Camera,
   Check,
+  ChevronDown,
+  Globe,
   Heart,
   Info,
   Menu,
@@ -12,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { APP_VERSION } from '../greetingConfig';
+import { LANGUAGE_OPTIONS, LanguagePreference, useI18n } from '../i18n';
 import { getChristmasCountdown } from '../secrets';
 
 interface AppMenuProps {
@@ -41,13 +44,18 @@ export const AppMenu: React.FC<AppMenuProps> = ({
   onInstallHomeScreen,
   onUpdateApp,
 }) => {
-  const [countdown, setCountdown] = useState(() => getChristmasCountdown());
+  const { detectedLang, preference, setPreference, t } = useI18n();
+  const [languagePickerOpen, setLanguagePickerOpen] = useState(false);
+  const [countdown, setCountdown] = useState(() => getChristmasCountdown(new Date(), t.countdown));
 
   useEffect(() => {
-    if (!open) return;
-    setCountdown(getChristmasCountdown());
+    if (!open) {
+      setLanguagePickerOpen(false);
+      return;
+    }
+    setCountdown(getChristmasCountdown(new Date(), t.countdown));
     const timer = window.setInterval(() => {
-      setCountdown(getChristmasCountdown());
+      setCountdown(getChristmasCountdown(new Date(), t.countdown));
     }, 30000);
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -59,7 +67,19 @@ export const AppMenu: React.FC<AppMenuProps> = ({
       window.clearInterval(timer);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [open, onClose]);
+  }, [open, onClose, t.countdown]);
+
+  const detectedShort =
+    LANGUAGE_OPTIONS.find((opt) => opt.code === detectedLang)?.shortCode ?? 'DE';
+  const activeLanguageLabel =
+    preference === 'auto'
+      ? t.menu.languageAutoShort(detectedShort)
+      : LANGUAGE_OPTIONS.find((opt) => opt.code === preference)?.nativeName ?? 'Deutsch';
+
+  const handleSelectLanguage = (nextPref: LanguagePreference) => {
+    setPreference(nextPref);
+    setLanguagePickerOpen(false);
+  };
 
   return (
     <>
@@ -79,8 +99,8 @@ export const AppMenu: React.FC<AppMenuProps> = ({
           onClick={onToggle}
           aria-expanded={open}
           aria-haspopup="menu"
-          aria-label={open ? 'Menü schließen' : 'Menü öffnen'}
-          title={open ? 'Menü schließen' : 'Menü öffnen'}
+          aria-label={open ? t.menu.closeAriaLabel : t.menu.openAriaLabel}
+          title={open ? t.menu.closeAriaLabel : t.menu.openAriaLabel}
           className={`pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full border shadow-md transition-all duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
             open
               ? 'bg-[#1a2f56]/96 border-[#f2d27d]/65 text-[#fff3ca] shadow-[0_0_14px_rgba(242,210,125,0.28)]'
@@ -94,8 +114,8 @@ export const AppMenu: React.FC<AppMenuProps> = ({
         {open && (
           <div
             role="menu"
-            aria-label="Hauptmenü"
-            className="pointer-events-auto animate-gentle-fade-up mt-2.5 max-h-[calc(100dvh-5.5rem)] w-[276px] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-2xl bg-[#0b1933]/97 border border-[#e7ca80]/32 p-2 text-[#f7f1e3] shadow-[0_20px_50px_rgba(3,8,20,0.75)]"
+            aria-label={t.menu.mainMenuAriaLabel}
+            className="pointer-events-auto animate-gentle-fade-up mt-2.5 max-h-[calc(100dvh-5.5rem)] w-[282px] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-2xl bg-[#0b1933]/97 border border-[#e7ca80]/32 p-2 text-[#f7f1e3] shadow-[0_20px_50px_rgba(3,8,20,0.75)]"
           >
             <button
               type="button"
@@ -107,7 +127,7 @@ export const AppMenu: React.FC<AppMenuProps> = ({
               className="flex w-full min-h-[44px] items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[14.5px] font-medium text-[#f7f0df] transition-colors hover:bg-white/10 active:bg-white/14 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
             >
               <Share2 className="h-[18px] w-[18px] shrink-0 text-[#eccd7c]" />
-              <span>App mit Freunden teilen</span>
+              <span>{t.menu.shareApp}</span>
             </button>
 
             <button
@@ -125,7 +145,7 @@ export const AppMenu: React.FC<AppMenuProps> = ({
               ) : (
                 <Camera className="h-[18px] w-[18px] shrink-0 text-[#eccd7c]" />
               )}
-              <span>Foto vom Baum teilen</span>
+              <span>{t.menu.sharePhoto}</span>
             </button>
 
             {showInstallOption && (
@@ -139,7 +159,7 @@ export const AppMenu: React.FC<AppMenuProps> = ({
                 className="flex w-full min-h-[44px] items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[14.5px] font-medium text-[#f7f0df] transition-colors hover:bg-white/10 active:bg-white/14 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
               >
                 <Smartphone className="h-[18px] w-[18px] shrink-0 text-[#eccd7c]" />
-                <span>App auf Startbildschirm</span>
+                <span>{t.menu.installHomeScreen}</span>
               </button>
             )}
 
@@ -153,7 +173,7 @@ export const AppMenu: React.FC<AppMenuProps> = ({
               className="flex w-full min-h-[44px] items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[14.5px] font-medium text-[#f7f0df] transition-colors hover:bg-white/10 active:bg-white/14 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
             >
               <Heart className="h-[18px] w-[18px] shrink-0 text-[#eccd7c]" />
-              <span>Kleines €-Dankeschön</span>
+              <span>{t.menu.supportThankYou}</span>
             </button>
 
             <button
@@ -169,8 +189,74 @@ export const AppMenu: React.FC<AppMenuProps> = ({
               <RefreshCw
                 className={`h-[18px] w-[18px] shrink-0 text-[#eccd7c] ${isUpdating ? 'animate-spin' : ''}`}
               />
-              <span>App aktualisieren</span>
+              <span>{t.menu.updateApp}</span>
             </button>
+
+            {/* Language Switcher */}
+            <button
+              type="button"
+              role="menuitem"
+              aria-expanded={languagePickerOpen}
+              onClick={() => setLanguagePickerOpen((prev) => !prev)}
+              className="flex w-full min-h-[44px] items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-[14.5px] font-medium text-[#f7f0df] transition-colors hover:bg-white/10 active:bg-white/14 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
+            >
+              <span className="flex min-w-0 items-center gap-3">
+                <Globe className="h-[18px] w-[18px] shrink-0 text-[#eccd7c]" />
+                <span className="truncate">{t.menu.language}</span>
+              </span>
+              <span className="flex shrink-0 items-center gap-1 text-[12.5px] font-normal text-[#e8cb82]/90">
+                <span className="whitespace-nowrap">{activeLanguageLabel}</span>
+                <ChevronDown
+                  className={`h-4 w-4 transition-transform duration-200 ${
+                    languagePickerOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </span>
+            </button>
+
+            {languagePickerOpen && (
+              <div
+                role="radiogroup"
+                aria-label={t.menu.language}
+                className="mt-1 mb-1 grid grid-cols-2 gap-1.5 rounded-xl bg-[#071226]/90 border border-[#e7ca80]/20 p-1.5"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={preference === 'auto'}
+                  onClick={() => handleSelectLanguage('auto')}
+                  className={`flex min-h-[38px] items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+                    preference === 'auto'
+                      ? 'bg-[#f1cf79]/20 font-semibold text-[#fff3cc] ring-1 ring-[#f1cf79]/50'
+                      : 'text-[#d9e3f4]/88 hover:bg-white/8'
+                  }`}
+                >
+                  <span className="truncate">{t.menu.languageAutoShort(detectedShort)}</span>
+                  {preference === 'auto' && <Check className="h-3.5 w-3.5 shrink-0 text-[#f2d27d]" />}
+                </button>
+
+                {LANGUAGE_OPTIONS.map((option) => {
+                  const selected = preference === option.code;
+                  return (
+                    <button
+                      key={option.code}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => handleSelectLanguage(option.code)}
+                      className={`flex min-h-[38px] items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+                        selected
+                          ? 'bg-[#f1cf79]/20 font-semibold text-[#fff3cc] ring-1 ring-[#f1cf79]/50'
+                          : 'text-[#d9e3f4]/88 hover:bg-white/8'
+                      }`}
+                    >
+                      <span className="truncate">{option.nativeName}</span>
+                      {selected && <Check className="h-3.5 w-3.5 shrink-0 text-[#f2d27d]" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Christmas Countdown */}
             <div className="my-1.5 border-t border-[#e7ca80]/18" />
@@ -179,7 +265,7 @@ export const AppMenu: React.FC<AppMenuProps> = ({
               <Calendar className="mt-0.5 h-[17px] w-[17px] shrink-0 text-[#f2d27d]" />
               <div className="min-w-0 leading-snug">
                 <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#e8cb82]/85 mb-0.5">
-                  Weihnachts-Countdown
+                  {t.menu.countdownTitle}
                 </p>
                 <p className="text-[14px] font-semibold text-[#fff3cc]">
                   {countdown.headline}
@@ -197,13 +283,13 @@ export const AppMenu: React.FC<AppMenuProps> = ({
               <Info className="mt-0.5 h-[17px] w-[17px] shrink-0 text-[#e8cb82]/80" />
               <div className="min-w-0 leading-snug">
                 <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#e8cb82]/80 mb-0.5">
-                  Infos zur App
+                  {t.menu.appInfoTitle}
                 </p>
                 <p className="text-[13px] font-medium text-[#f5ecd9]">
-                  Weihnachtsbaum-Simulator
+                  {t.meta.appName}
                 </p>
                 <p className="text-[12px] text-[#c7d4ea]/85">
-                  Version {APP_VERSION}
+                  {t.menu.version(APP_VERSION)}
                 </p>
                 <p className="text-[12px] text-[#c7d4ea]/75">
                   © 2026 Michael Plein MICHASYN

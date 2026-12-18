@@ -8,7 +8,7 @@ import {VitePWA} from 'vite-plugin-pwa';
 const packageJson = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8')
 ) as {version?: string};
-const appVersion = (packageJson.version ?? '1.6.0').replace(/^(\d+\.\d+)\.0$/, '$1');
+const appVersion = (packageJson.version ?? '1.7.0').replace(/^(\d+\.\d+)\.0$/, '$1');
 
 export default defineConfig(() => {
   return {
@@ -22,13 +22,6 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         injectRegister: 'auto',
-        includeAssets: [
-          'apple-touch-icon.png',
-          'icon.svg',
-          'pwa-192x192.png',
-          'pwa-512x512.png',
-          'pwa-maskable-512x512.png',
-        ],
         manifest: {
           id: './',
           name: 'Weihnachtsbaum-Simulator',
@@ -81,8 +74,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like
