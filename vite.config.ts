@@ -8,7 +8,7 @@ import {VitePWA} from 'vite-plugin-pwa';
 const packageJson = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8')
 ) as {version?: string};
-const appVersion = (packageJson.version ?? '1.7.0').replace(/^(\d+\.\d+)\.0$/, '$1');
+const appVersion = (packageJson.version ?? '1.8.0').replace(/^(\d+\.\d+)\.0$/, '$1');
 
 export default defineConfig(() => {
   return {
@@ -59,19 +59,6 @@ export default defineConfig(() => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          runtimeCaching: [
-            {
-              urlPattern: /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-cache',
-                expiration: {
-                  maxEntries: 12,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-              },
-            },
-          ],
         },
         devOptions: {
           enabled: false,

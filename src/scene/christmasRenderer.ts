@@ -1054,8 +1054,8 @@ export function renderChristmasScene(
     // Cheeky little snowball snowman standing in the snow meadow to the left of the tree
     drawSnowballSnowman(ctx, ambient.snowman, warmth, now);
 
-    // Special heirloom golden greeting gift always stays safely preserved in the foreground
-    drawSpecialGreetingGift(ctx, warmth, t, scene.greetingOpened);
+    // Special heirloom golden greeting gift (chars during fire, renewed when angel restores tree)
+    drawSpecialGreetingGift(ctx, warmth, t, scene.greetingOpened, fireSeq);
     if (liveSplit.frontGiftsCanvas) {
       ctx.drawImage(
         liveSplit.frontGiftsCanvas,
@@ -1308,6 +1308,7 @@ interface EffectSpriteCache {
   starUnlit: HTMLCanvasElement;
   starLit: HTMLCanvasElement;
   specialGiftBody: HTMLCanvasElement;
+  charredSpecialGiftBody: HTMLCanvasElement;
   vignette: HTMLCanvasElement;
 }
 
@@ -1486,6 +1487,123 @@ function createSpecialGiftBodySprite(): HTMLCanvasElement {
   return canvas;
 }
 
+function createCharredSpecialGiftBodySprite(): HTMLCanvasElement {
+  const { width: w, height: h } = SPECIAL_GIFT;
+  const logicalW = 100;
+  const logicalH = 84;
+  const canvas = document.createElement('canvas');
+  canvas.width = logicalW * 2;
+  canvas.height = logicalH * 2;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  const x = logicalW * 0.5;
+  const y = 46;
+  const left = x - w * 0.5;
+  const top = y - h * 0.5;
+
+  ctx.save();
+  ctx.scale(2, 2);
+
+  // Dark soot & ash ring on the snow underneath
+  const ashRing = ctx.createRadialGradient(x, y + h * 0.5 + 1, 6, x, y + h * 0.5 + 1, w * 0.68);
+  ashRing.addColorStop(0, 'rgba(12, 11, 14, 0.62)');
+  ashRing.addColorStop(0.65, 'rgba(26, 24, 28, 0.36)');
+  ashRing.addColorStop(1, 'rgba(26, 24, 28, 0)');
+  ctx.fillStyle = ashRing;
+  ctx.beginPath();
+  ctx.ellipse(x, y + h * 0.5 + 2, w * 0.68, 9, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Charred charcoal box body
+  const boxGrad = ctx.createLinearGradient(left, top, left + w, top + h);
+  boxGrad.addColorStop(0, '#363031');
+  boxGrad.addColorStop(0.48, '#1f1c1e');
+  boxGrad.addColorStop(1, '#100e11');
+  ctx.fillStyle = boxGrad;
+  ctx.beginPath();
+  ctx.roundRect(left, top + 8, w, h - 8, 4);
+  ctx.fill();
+
+  // Faint scorched border & subtle ash cracks
+  ctx.strokeStyle = 'rgba(116, 104, 96, 0.28)';
+  ctx.lineWidth = 0.9;
+  ctx.strokeRect(left + 3.5, top + 11.5, w - 7, h - 15);
+
+  ctx.strokeStyle = 'rgba(8, 7, 9, 0.72)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(left + 9, top + 14);
+  ctx.lineTo(left + 15, top + 21);
+  ctx.lineTo(left + 12, top + 28);
+  ctx.moveTo(left + w - 11, top + 16);
+  ctx.lineTo(left + w - 17, top + 24);
+  ctx.stroke();
+
+  // Slightly warped, charred lid
+  ctx.save();
+  ctx.translate(x, top + 5);
+  ctx.rotate(-0.025);
+  const lidGrad = ctx.createLinearGradient(-w * 0.5 - 2, -5, w * 0.5 + 2, 5);
+  lidGrad.addColorStop(0, '#3f383a');
+  lidGrad.addColorStop(0.5, '#252124');
+  lidGrad.addColorStop(1, '#131114');
+  ctx.fillStyle = lidGrad;
+  ctx.beginPath();
+  ctx.roundRect(-w * 0.5 - 2, -5, w + 4, 10, 3);
+  ctx.fill();
+  ctx.restore();
+
+  // Singed ash-brown ribbon (dull & burnt instead of gleaming gold)
+  const ribbonGrad = ctx.createLinearGradient(x - 6, top, x + 6, top + h);
+  ribbonGrad.addColorStop(0, '#5a5046');
+  ribbonGrad.addColorStop(0.45, '#3b342f');
+  ribbonGrad.addColorStop(1, '#231f1d');
+  ctx.fillStyle = ribbonGrad;
+  ctx.fillRect(x - 5.2, top + 1, 10.4, h - 1);
+  ctx.fillRect(left, y + 1, w, 7.2);
+
+  // Drooping, wilted scorched bow loops on top
+  for (const dir of [-1, 1]) {
+    ctx.fillStyle = '#332d29';
+    ctx.strokeStyle = '#181515';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(x, top + 2.5);
+    ctx.bezierCurveTo(
+      x + dir * 6,
+      top - 6.5,
+      x + dir * 16,
+      top - 2,
+      x + dir * 12,
+      top + 4.5
+    );
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Charred center bow knot
+  ctx.fillStyle = '#473f39';
+  ctx.strokeStyle = '#191616';
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.arc(x, top + 2, 3.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Subtle dark soot blotches across the box
+  ctx.fillStyle = 'rgba(10, 9, 11, 0.36)';
+  ctx.beginPath();
+  ctx.ellipse(left + 16, top + 25, 8, 5, -0.3, 0, Math.PI * 2);
+  ctx.ellipse(left + w - 14, top + 31, 9, 5.5, 0.25, 0, Math.PI * 2);
+  ctx.ellipse(x + 2, top + 14, 11, 4.5, 0.1, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+  return canvas;
+}
+
 function getEffectSprites(): EffectSpriteCache {
   if (cachedEffectSprites) return cachedEffectSprites;
 
@@ -1617,6 +1735,7 @@ function getEffectSprites(): EffectSpriteCache {
     starUnlit: createMetallicStarSprite(false),
     starLit: createMetallicStarSprite(true),
     specialGiftBody: createSpecialGiftBodySprite(),
+    charredSpecialGiftBody: createCharredSpecialGiftBodySprite(),
     vignette,
   };
   return cachedEffectSprites;
@@ -3462,18 +3581,159 @@ function drawSantaSurpriseGift(
   ctx.restore();
 }
 
+function drawSpecialGiftTag(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  top: number,
+  t: number,
+  charred: boolean
+): void {
+  ctx.save();
+  ctx.translate(x + 15, top + 17);
+  ctx.rotate((charred ? 0.34 : 0.24) + Math.sin(t * 1.8) * (charred ? 0.01 : 0.03));
+  ctx.fillStyle = charred ? '#403b38' : '#fdf4e1';
+  ctx.strokeStyle = charred ? '#1f1c1b' : '#d3a64c';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.roundRect(-8, -5.5, 16, 11, 1.8);
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = charred ? '#262220' : '#b98732';
+  ctx.lineWidth = 0.85;
+  ctx.beginPath();
+  ctx.moveTo(-7, -4.5);
+  ctx.lineTo(0, 1);
+  ctx.lineTo(7, -4.5);
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawSpecialGreetingGift(
   ctx: CanvasRenderingContext2D,
   warmth: number,
   t: number,
-  greetingOpened: boolean
+  greetingOpened: boolean,
+  fireSeq?: TreeFireRescueState
 ): void {
   const { x, y, height: h } = SPECIAL_GIFT;
   const sprites = getEffectSprites();
   const shimmer = 0.55 + 0.45 * Math.sin(t * 2.3);
   const top = y - h * 0.5;
+  const giftTopEdge = top - 16;
+  const giftBottomEdge = y + h * 0.5 + 14;
 
-  // Gentle inviting golden aura via cached glow sprite (zero per-frame gradient)
+  // During the angel's golden restoration sweep: smoothly reveal the fresh red/gold gift from top to bottom
+  if (fireSeq && fireSeq.active && fireSeq.phase === 'angel_magic' && fireSeq.restoreProgress > 0) {
+    const sweepY = fireSeq.restoreSweepY;
+    const restoredRatio = Math.max(
+      0,
+      Math.min(1, (sweepY - giftTopEdge) / Math.max(1, giftBottomEdge - giftTopEdge))
+    );
+
+    // Returning golden aura as the angel restores the gift
+    if (restoredRatio > 0.02) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      const auraR = 54 + shimmer * 6;
+      ctx.globalAlpha =
+        restoredRatio *
+        Math.min(1, (greetingOpened ? 0.34 : 0.54) + shimmer * 0.22 + warmth * 0.14);
+      ctx.drawImage(sprites.warmGlow, x - auraR, y - 2 - auraR, auraR * 2, auraR * 2);
+      ctx.restore();
+    }
+
+    // Portion below the magic sweep: still charred
+    if (sweepY < giftBottomEdge) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x - 62, sweepY, 124, giftBottomEdge - sweepY + 12);
+      ctx.clip();
+      ctx.drawImage(sprites.charredSpecialGiftBody, x - 50, y - 46, 100, 84);
+      drawSpecialGiftTag(ctx, x, top, t, true);
+      ctx.restore();
+    }
+
+    // Portion above the magic sweep: renewed gleaming crimson & gold
+    if (sweepY > giftTopEdge) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x - 62, giftTopEdge - 12, 124, sweepY - (giftTopEdge - 12));
+      ctx.clip();
+      ctx.drawImage(sprites.specialGiftBody, x - 50, y - 46, 100, 84);
+      drawSpecialGiftTag(ctx, x, top, t, false);
+      ctx.restore();
+    }
+
+    // Magical golden burst right as the angel's sweep passes over the gift
+    if (restoredRatio > 0.05 && restoredRatio < 0.98) {
+      const burst = Math.sin(restoredRatio * Math.PI);
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = burst * 0.78;
+      const r = 42 + burst * 18;
+      ctx.drawImage(sprites.warmGlow, x - r, sweepY - r, r * 2, r * 2);
+      ctx.restore();
+    }
+
+    if (restoredRatio > 0.65) {
+      const glintAlphaScale = (restoredRatio - 0.65) / 0.35;
+      const glintA = (0.35 + 0.65 * Math.max(0, Math.sin(t * 2.8))) * glintAlphaScale;
+      const glintB = (0.35 + 0.65 * Math.max(0, Math.sin(t * 2.8 + 2.1))) * glintAlphaScale;
+      drawFourPointGlint(ctx, x - 18, top - 6, 4.8 * glintA, `rgba(255, 246, 204, ${glintA.toFixed(3)})`);
+      drawFourPointGlint(ctx, x + 22, top + 4, 4.2 * glintB, `rgba(255, 242, 192, ${glintB.toFixed(3)})`);
+    }
+    return;
+  }
+
+  // During fire / extinguishing / charred smoking: cross-fade into charred gift & fade out inviting glow
+  if (fireSeq && fireSeq.active) {
+    const charAmt = Math.max(0, Math.min(1, fireSeq.charProgress));
+    const freshAmt = 1 - charAmt;
+
+    if (freshAmt > 0.02) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      const auraR = 54 + shimmer * 6;
+      ctx.globalAlpha =
+        freshAmt * Math.min(1, (greetingOpened ? 0.34 : 0.54) + shimmer * 0.22 + warmth * 0.14);
+      ctx.drawImage(sprites.warmGlow, x - auraR, y - 2 - auraR, auraR * 2, auraR * 2);
+      ctx.restore();
+
+      ctx.save();
+      ctx.globalAlpha = freshAmt;
+      ctx.drawImage(sprites.specialGiftBody, x - 50, y - 46, 100, 84);
+      drawSpecialGiftTag(ctx, x, top, t, false);
+      ctx.restore();
+    }
+
+    if (charAmt > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = charAmt;
+      ctx.drawImage(sprites.charredSpecialGiftBody, x - 50, y - 46, 100, 84);
+      drawSpecialGiftTag(ctx, x, top, t, true);
+      ctx.restore();
+    }
+
+    // Subtle warm ember shimmer on top of the gift while the fire is actively burning
+    if (fireSeq.fireIntensity > 0.08) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      const emberPulse = 0.55 + 0.45 * Math.sin(t * 11.5);
+      ctx.globalAlpha = fireSeq.fireIntensity * 0.42 * emberPulse;
+      ctx.drawImage(sprites.warmGlow, x - 34, top - 24, 68, 52);
+      ctx.restore();
+    }
+
+    if (freshAmt > 0.15) {
+      const glintA = (0.35 + 0.65 * Math.max(0, Math.sin(t * 2.8))) * freshAmt;
+      const glintB = (0.35 + 0.65 * Math.max(0, Math.sin(t * 2.8 + 2.1))) * freshAmt;
+      drawFourPointGlint(ctx, x - 18, top - 6, 4.8 * glintA, `rgba(255, 246, 204, ${glintA.toFixed(3)})`);
+      drawFourPointGlint(ctx, x + 22, top + 4, 4.2 * glintB, `rgba(255, 242, 192, ${glintB.toFixed(3)})`);
+    }
+    return;
+  }
+
+  // Normal festive state: gentle inviting golden aura via cached glow sprite
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
   const auraR = 54 + shimmer * 6;
@@ -3485,24 +3745,7 @@ function drawSpecialGreetingGift(
   ctx.drawImage(sprites.specialGiftBody, x - 50, y - 46, 100, 84);
 
   // Little cream parchment letter tag tucked onto the ribbon (gentle live sway)
-  ctx.save();
-  ctx.translate(x + 15, top + 17);
-  ctx.rotate(0.24 + Math.sin(t * 1.8) * 0.03);
-  ctx.fillStyle = '#fdf4e1';
-  ctx.strokeStyle = '#d3a64c';
-  ctx.lineWidth = 0.9;
-  ctx.beginPath();
-  ctx.roundRect(-8, -5.5, 16, 11, 1.8);
-  ctx.fill();
-  ctx.stroke();
-  ctx.strokeStyle = '#b98732';
-  ctx.lineWidth = 0.85;
-  ctx.beginPath();
-  ctx.moveTo(-7, -4.5);
-  ctx.lineTo(0, 1);
-  ctx.lineTo(7, -4.5);
-  ctx.stroke();
-  ctx.restore();
+  drawSpecialGiftTag(ctx, x, top, t, false);
 
   // Two tiny breathing glint stars near the golden bow so users notice it warmly
   const glintA = 0.35 + 0.65 * Math.max(0, Math.sin(t * 2.8));
@@ -3603,10 +3846,10 @@ function drawFourPointGlint(
 }
 
 /**
- * Generates a high-resolution PNG Blob of the winter landscape & decorated tree
+ * Generates a high-resolution JPEG Blob of the winter landscape & decorated tree
  * completely free of UI toolbars and overlays.
  */
-export async function exportSceneToPngBlob(
+export async function exportSceneToJpegBlob(
   scene: SceneState,
   ambient: RendererAmbientState
 ): Promise<Blob> {
@@ -3635,10 +3878,10 @@ export async function exportSceneToPngBlob(
     offscreen.toBlob(
       (blob) => {
         if (blob) resolve(blob);
-        else reject(new Error('PNG export failed'));
+        else reject(new Error('JPEG export failed'));
       },
-      'image/png',
-      1
+      'image/jpeg',
+      0.92
     );
   });
 }

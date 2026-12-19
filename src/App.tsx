@@ -17,7 +17,7 @@ import {
   createAmbientState,
   dismissSnowballSnowman,
   dismissWavingSanta,
-  exportSceneToPngBlob,
+  exportSceneToJpegBlob,
   getMoonScreenMetrics,
   isFireRescueSequenceActive,
   isResetAnimationActive,
@@ -217,6 +217,16 @@ export default function App() {
       toastTimerRef.current = null;
     }, durationMs);
   }, []);
+
+  const handleResetSecrets = useCallback(() => {
+    setDiscoveredSecrets([]);
+    saveDiscoveredSecrets([]);
+    allLightsSecretRef.current = false;
+    angelChoirSecretRef.current = false;
+    sleighSecretRef.current = false;
+    santaGiftMilestoneRef.current = false;
+    showToast(tRef.current.toasts.secretsReset);
+  }, [showToast]);
 
   const bannerTimerRef = useRef<number | null>(null);
   const bannerIdRef = useRef(0);
@@ -753,9 +763,9 @@ export default function App() {
       soundEngine.playBulldozerDrive(delaySec, driveDurationSec);
     }
 
-    const nextSecrets: SecretId[] = hasBulldozer ? ['shake-bulldozer'] : [];
-    setDiscoveredSecrets(nextSecrets);
-    saveDiscoveredSecrets(nextSecrets);
+    if (hasBulldozer) {
+      discoverSecret('shake-bulldozer');
+    }
 
     setScene((prev) => ({
       ...prev,
@@ -788,7 +798,7 @@ export default function App() {
     showToast(
       hasBulldozer ? tRef.current.toasts.treeClearing : tRef.current.toasts.treeReset
     );
-  }, [showToast]);
+  }, [discoverSecret, showToast]);
 
   const handleTrashReset = useCallback(() => {
     if (!hasAnyResettableItems(sceneRef.current)) return;
@@ -1389,9 +1399,9 @@ export default function App() {
     setIsExporting(true);
 
     try {
-      const blob = await exportSceneToPngBlob(sceneRef.current, ambientRef.current);
+      const blob = await exportSceneToJpegBlob(sceneRef.current, ambientRef.current);
       const fileName = tRef.current.toasts.photoFileName;
-      const file = new File([blob], fileName, { type: 'image/png' });
+      const file = new File([blob], fileName, { type: 'image/jpeg' });
 
       const nav = navigator as Navigator & {
         canShare?: (data?: ShareData) => boolean;
@@ -1550,12 +1560,20 @@ export default function App() {
         </div>
       )}
 
-      {/* Brief subtle feedback toast (never blocks the tree) */}
-      {toastMessage && (
+      {/* Brief subtle feedback toast (original top position; hidden when menu is open) */}
+      {toastMessage && !menuOpen && (
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed left-1/2 top-[max(4.4rem,calc(env(safe-area-inset-top)+3.6rem))] z-40 max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-xl bg-[#0b1830]/95 border border-[#e7ca80]/32 px-4 py-2 text-center text-[13px] font-medium leading-snug text-[#f8f0df] shadow-lg"
+          className={`pointer-events-none fixed left-1/2 top-[max(4.4rem,calc(env(safe-area-inset-top)+3.6rem))] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-xl bg-[#0b1830]/95 border border-[#e7ca80]/32 px-4 py-2 text-center text-[13px] font-medium leading-snug text-[#f8f0df] shadow-lg ${
+            letterOpen ||
+            shareModalOpen ||
+            installModalOpen ||
+            secretsModalOpen ||
+            supportModalOpen
+              ? 'z-[60]'
+              : 'z-40'
+          }`}
         >
           {toastMessage}
         </div>
@@ -1612,6 +1630,7 @@ export default function App() {
         open={secretsModalOpen}
         discovered={discoveredSecrets}
         onClose={() => setSecretsModalOpen(false)}
+        onResetSecrets={handleResetSecrets}
       />
 
       {/* Add to Home Screen Guide / Install Modal */}

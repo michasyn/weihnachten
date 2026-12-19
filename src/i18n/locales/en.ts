@@ -62,7 +62,10 @@ export const en: TranslationDictionary = {
     closeAriaLabel: 'Close',
     lockedTitle: (index) => `Secret ${index}`,
     hintPrefix: (hint) => `Hint: ${hint}`,
-    continueButton: 'Keep decorating',
+    resetButton: 'Reset secrets',
+    resetConfirmPrompt: 'Really reset all discovered secrets?',
+    resetConfirmButton: 'Reset',
+    resetCancelButton: 'Cancel',
     items: {
       'moon-aurora': {
         title: 'Northern Lights at the Moon',
@@ -234,6 +237,7 @@ export const en: TranslationDictionary = {
     magicTreeApplied: (style) => `Magic Tree: “${style}”`,
     treeClearing: 'Clearing the Christmas tree',
     treeReset: 'Christmas tree reset',
+    secretsReset: 'Secrets reset',
     shakeToReset: 'Shake your phone or wiggle your mouse to clear the tree!',
     santaWiggleGift: 'Ho ho ho! A magical wiggling gift – give it a tap!',
     santaHoHoHo: 'Ho ho ho! Merry Christmas!',
@@ -252,7 +256,7 @@ export const en: TranslationDictionary = {
     updatingApp: 'Updating app …',
     photoShareTitle: 'My Christmas Tree',
     photoShareText: 'Merry Christmas! Look how I decorated my Christmas tree.',
-    photoFileName: 'my-christmas-tree.png',
+    photoFileName: 'my-christmas-tree.jpg',
     photoSaved: (fileName) => `Image saved as ${fileName}`,
     photoError: 'Could not create image',
   },

@@ -1,4 +1,4 @@
-import { getTreeHalfWidthAtY, TREE_CENTER_X } from './treeData';
+import { getTreeHalfWidthAtY, SPECIAL_GIFT, TREE_CENTER_X } from './treeData';
 
 export type FireRescuePhase =
   | 'idle'
@@ -404,11 +404,11 @@ export function stepFireRescue(
   } else if (elapsedSec < RESTORE_END_SEC) {
     const u = easeInOutQuad((elapsedSec - RESTORE_START_SEC) / (RESTORE_END_SEC - RESTORE_START_SEC));
     state.restoreProgress = u;
-    state.restoreSweepY = 98 + u * 492;
+    state.restoreSweepY = 98 + u * 526;
     state.charProgress = 1 - u;
   } else {
     state.restoreProgress = 1;
-    state.restoreSweepY = 590;
+    state.restoreSweepY = 624;
     state.charProgress = 0;
   }
 
@@ -493,15 +493,18 @@ export function stepFireRescue(
     state.smokeAcc += dt * smokeRate;
     while (state.smokeAcc >= 1) {
       state.smokeAcc -= 1;
-      const y = 170 + Math.random() * 335;
-      const halfW = getTreeHalfWidthAtY(y) * 0.68;
+      const fromGift = Math.random() < 0.22;
+      const y = fromGift ? SPECIAL_GIFT.y - 16 : 170 + Math.random() * 335;
+      const x = fromGift
+        ? SPECIAL_GIFT.x + (Math.random() - 0.5) * 26
+        : TREE_CENTER_X + (Math.random() * 2 - 1) * getTreeHalfWidthAtY(y) * 0.68;
       state.smoke.push({
-        x: TREE_CENTER_X + (Math.random() * 2 - 1) * halfW,
+        x,
         y,
         vx: (Math.random() - 0.5) * 8 + 3,
-        vy: -(18 + Math.random() * 18),
-        radius: 5.5 + Math.random() * 7.5,
-        growRate: 8 + Math.random() * 7,
+        vy: -(fromGift ? 14 + Math.random() * 12 : 18 + Math.random() * 18),
+        radius: fromGift ? 3.5 + Math.random() * 4.5 : 5.5 + Math.random() * 7.5,
+        growRate: fromGift ? 5.5 + Math.random() * 4 : 8 + Math.random() * 7,
         life: 0,
         maxLife: 1.7 + Math.random() * 1.1,
         isSteam: Math.random() < 0.72,

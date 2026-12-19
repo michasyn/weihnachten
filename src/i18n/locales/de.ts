@@ -62,7 +62,10 @@ export const de: TranslationDictionary = {
     closeAriaLabel: 'Schließen',
     lockedTitle: (index) => `Geheimnis ${index}`,
     hintPrefix: (hint) => `Tipp: ${hint}`,
-    continueButton: 'Weiter schmücken',
+    resetButton: 'Geheimnisse zurücksetzen',
+    resetConfirmPrompt: 'Alle entdeckten Geheimnisse wirklich zurücksetzen?',
+    resetConfirmButton: 'Zurücksetzen',
+    resetCancelButton: 'Abbrechen',
     items: {
       'moon-aurora': {
         title: 'Polarlicht am Mond',
@@ -235,6 +238,7 @@ export const de: TranslationDictionary = {
     magicTreeApplied: (style) => `Zauberbaum: „${style}“`,
     treeClearing: 'Weihnachtsbaum wird abgeräumt',
     treeReset: 'Weihnachtsbaum zurückgesetzt',
+    secretsReset: 'Geheimnisse zurückgesetzt',
     shakeToReset: 'Schüttle dein Handy oder den Mauszeiger zum Abschmücken!',
     santaWiggleGift: 'Ho ho ho! Ein magisches Wackel-Geschenk – tipp es mal an!',
     santaHoHoHo: 'Ho ho ho! Frohe Weihnachten!',
@@ -254,7 +258,7 @@ export const de: TranslationDictionary = {
     photoShareTitle: 'Mein Weihnachtsbaum',
     photoShareText:
       'Frohe Weihnachten! Schau mal, wie ich meinen Weihnachtsbaum geschmückt habe.',
-    photoFileName: 'mein-weihnachtsbaum.png',
+    photoFileName: 'mein-weihnachtsbaum.jpg',
     photoSaved: (fileName) => `Bild als ${fileName} gespeichert`,
     photoError: 'Bild konnte nicht erstellt werden',
   },

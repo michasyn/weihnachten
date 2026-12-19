@@ -72,7 +72,10 @@ export const ru: TranslationDictionary = {
     closeAriaLabel: 'Закрыть',
     lockedTitle: (index) => `Секрет ${index}`,
     hintPrefix: (hint) => `Подсказка: ${hint}`,
-    continueButton: 'Продолжить наряжать',
+    resetButton: 'Сбросить секреты',
+    resetConfirmPrompt: 'Действительно сбросить все открытые секреты?',
+    resetConfirmButton: 'Сбросить',
+    resetCancelButton: 'Отмена',
     items: {
       'moon-aurora': {
         title: 'Северное сияние у луны',
@@ -249,6 +252,7 @@ export const ru: TranslationDictionary = {
     magicTreeApplied: (style) => `Чудо-ёлка: «${style}»`,
     treeClearing: 'Убираем украшения с ёлки',
     treeReset: 'Ёлка очищена',
+    secretsReset: 'Секреты сброшены',
     shakeToReset: 'Потряси телефон или поводи мышкой, чтобы снять украшения!',
     santaWiggleGift: 'Хо-хо-хо! Волшебный танцующий подарок — нажми на него!',
     santaHoHoHo: 'Хо-хо-хо! С Рождеством!',
@@ -267,7 +271,7 @@ export const ru: TranslationDictionary = {
     updatingApp: 'Обновление приложения …',
     photoShareTitle: 'Моя рождественская ёлка',
     photoShareText: 'С Рождеством! Посмотри, как я нарядил(а) свою ёлку.',
-    photoFileName: 'christmas-tree.png',
+    photoFileName: 'christmas-tree.jpg',
     photoSaved: (fileName) => `Изображение сохранено как ${fileName}`,
     photoError: 'Не удалось создать изображение',
   },

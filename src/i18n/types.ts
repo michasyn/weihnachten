@@ -74,7 +74,10 @@ export interface TranslationDictionary {
     closeAriaLabel: string;
     lockedTitle: (index: number) => string;
     hintPrefix: (hint: string) => string;
-    continueButton: string;
+    resetButton: string;
+    resetConfirmPrompt: string;
+    resetConfirmButton: string;
+    resetCancelButton: string;
     items: Record<SecretId, SecretTranslation>;
   };
   share: {
@@ -168,6 +171,7 @@ export interface TranslationDictionary {
     magicTreeApplied: (style: string) => string;
     treeClearing: string;
     treeReset: string;
+    secretsReset: string;
     shakeToReset: string;
     santaWiggleGift: string;
     santaHoHoHo: string;

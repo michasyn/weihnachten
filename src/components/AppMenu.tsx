@@ -86,14 +86,14 @@ export const AppMenu: React.FC<AppMenuProps> = ({
       {/* Transparent backdrop so tapping outside closes the menu without triggering canvas taps */}
       {open && (
         <div
-          className="fixed inset-0 z-30 bg-[#040a18]/35"
+          className="fixed inset-0 z-40 bg-[#040a18]/35"
           aria-hidden="true"
           onClick={onClose}
         />
       )}
 
       {/* Top-left Hamburger button */}
-      <div className="pointer-events-none fixed top-0 left-0 z-40 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pl-[max(0.75rem,env(safe-area-inset-left))]">
+      <div className="pointer-events-none fixed top-0 left-0 z-50 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pl-[max(0.75rem,env(safe-area-inset-left))]">
         <button
           type="button"
           onClick={onToggle}

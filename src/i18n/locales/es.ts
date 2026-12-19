@@ -62,7 +62,10 @@ export const es: TranslationDictionary = {
     closeAriaLabel: 'Cerrar',
     lockedTitle: (index) => `Secreto ${index}`,
     hintPrefix: (hint) => `Pista: ${hint}`,
-    continueButton: 'Seguir decorando',
+    resetButton: 'Restablecer secretos',
+    resetConfirmPrompt: '¿Seguro que quieres restablecer todos los secretos?',
+    resetConfirmButton: 'Restablecer',
+    resetCancelButton: 'Cancelar',
     items: {
       'moon-aurora': {
         title: 'Aurora boreal en la luna',
@@ -239,6 +242,7 @@ export const es: TranslationDictionary = {
     magicTreeApplied: (style) => `Árbol mágico: «${style}»`,
     treeClearing: 'Desmontando el árbol de Navidad',
     treeReset: 'Árbol de Navidad reiniciado',
+    secretsReset: 'Secretos restablecidos',
     shakeToReset: '¡Agita el móvil o el ratón para quitar los adornos!',
     santaWiggleGift: '¡Jo, jo, jo! Un regalo mágico saltarín: ¡tócalo!',
     santaHoHoHo: '¡Jo, jo, jo! ¡Feliz Navidad!',
@@ -257,7 +261,7 @@ export const es: TranslationDictionary = {
     updatingApp: 'Actualizando app …',
     photoShareTitle: 'Mi árbol de Navidad',
     photoShareText: '¡Feliz Navidad! Mira cómo he decorado mi árbol de Navidad.',
-    photoFileName: 'mi-arbol-de-navidad.png',
+    photoFileName: 'mi-arbol-de-navidad.jpg',
     photoSaved: (fileName) => `Imagen guardada como ${fileName}`,
     photoError: 'No se pudo crear la imagen',
   },

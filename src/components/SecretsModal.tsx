@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { Check, Lock, Sparkles, Trophy, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, Lock, RotateCcw, Sparkles, Trophy, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { CHRISTMAS_SECRETS, SecretId } from '../secrets';
 
@@ -7,21 +7,35 @@ interface SecretsModalProps {
   open: boolean;
   discovered: SecretId[];
   onClose: () => void;
+  onResetSecrets: () => void;
 }
 
-export const SecretsModal: React.FC<SecretsModalProps> = ({ open, discovered, onClose }) => {
+export const SecretsModal: React.FC<SecretsModalProps> = ({
+  open,
+  discovered,
+  onClose,
+  onResetSecrets,
+}) => {
   const { t } = useI18n();
+  const [confirmingReset, setConfirmingReset] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setConfirmingReset(false);
+      return;
+    }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onClose();
+        if (confirmingReset) {
+          setConfirmingReset(false);
+        } else {
+          onClose();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
+  }, [open, confirmingReset, onClose]);
 
   if (!open) return null;
 
@@ -30,6 +44,11 @@ export const SecretsModal: React.FC<SecretsModalProps> = ({ open, discovered, on
   const count = discoveredSet.size;
   const progressPct = Math.round((count / total) * 100);
   const allFound = count === total;
+
+  const handleConfirmReset = () => {
+    setConfirmingReset(false);
+    onResetSecrets();
+  };
 
   return (
     <div
@@ -54,7 +73,7 @@ export const SecretsModal: React.FC<SecretsModalProps> = ({ open, discovered, on
               )}
               <h2
                 id="secrets-modal-title"
-                className="font-serif text-[20px] font-semibold tracking-wide text-[#fff4d4]"
+                className="font-storybook text-[22px] font-semibold tracking-wide text-[#fff4d4]"
               >
                 {t.secrets.modalTitle}
               </h2>
@@ -126,13 +145,39 @@ export const SecretsModal: React.FC<SecretsModalProps> = ({ open, discovered, on
 
         {/* Footer */}
         <div className="border-t border-[#e7ca80]/18 px-5 py-3.5">
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-full rounded-xl bg-[#e7be58]/22 border border-[#f1cf79]/45 py-2.5 text-[14px] font-semibold text-[#fff3cc] transition-colors hover:bg-[#e7be58]/30 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
-          >
-            {t.secrets.continueButton}
-          </button>
+          {confirmingReset ? (
+            <div className="space-y-2.5">
+              <p className="text-center text-[13px] font-medium text-[#f9e7bc]">
+                {t.secrets.resetConfirmPrompt}
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmingReset(false)}
+                  className="min-h-[42px] rounded-xl border border-[#e7ca80]/28 bg-white/6 px-3 py-2 text-[13.5px] font-medium text-[#eef3fb] transition-colors hover:bg-white/12 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
+                >
+                  {t.secrets.resetCancelButton}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmReset}
+                  className="min-h-[42px] rounded-xl border border-[#e97979]/55 bg-[#b9343e]/35 px-3 py-2 text-[13.5px] font-semibold text-[#ffe4e4] transition-colors hover:bg-[#c83c47]/48 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
+                >
+                  {t.secrets.resetConfirmButton}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={count === 0}
+              onClick={() => setConfirmingReset(true)}
+              className="flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[#e7ca80]/30 bg-white/[0.06] py-2.5 text-[14px] font-semibold text-[#f6e8c3] transition-colors hover:border-[#e98b8b]/45 hover:bg-[#b9343e]/22 hover:text-[#ffe6e6] active:scale-[0.99] disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer"
+            >
+              <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{t.secrets.resetButton}</span>
+            </button>
+          )}
         </div>
       </div>
     </div>
