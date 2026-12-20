@@ -1,7 +1,7 @@
 import { SecretId } from '../secrets';
 import { BaublePaletteId, GarlandStyle, NatureVariant } from '../types';
 
-export type LanguageCode = 'de' | 'en' | 'es' | 'fr' | 'ru';
+export type LanguageCode = 'de' | 'en' | 'es' | 'fr' | 'it' | 'pl' | 'ru';
 export type LanguagePreference = 'auto' | LanguageCode;
 
 export interface LanguageOption {

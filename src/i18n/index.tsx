@@ -3,6 +3,8 @@ import { de } from './locales/de';
 import { en } from './locales/en';
 import { es } from './locales/es';
 import { fr } from './locales/fr';
+import { it } from './locales/it';
+import { pl } from './locales/pl';
 import { ru } from './locales/ru';
 import {
   LanguageCode,
@@ -25,6 +27,8 @@ export const LANGUAGE_OPTIONS: readonly LanguageOption[] = [
   { code: 'en', nativeName: 'English', shortCode: 'EN' },
   { code: 'es', nativeName: 'Español', shortCode: 'ES' },
   { code: 'fr', nativeName: 'Français', shortCode: 'FR' },
+  { code: 'it', nativeName: 'Italiano', shortCode: 'IT' },
+  { code: 'pl', nativeName: 'Polski', shortCode: 'PL' },
   { code: 'ru', nativeName: 'Русский', shortCode: 'RU' },
 ];
 
@@ -36,6 +40,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDictionary> = {
   en,
   es,
   fr,
+  it,
+  pl,
   ru,
 };
 
