@@ -292,7 +292,7 @@ export const AppMenu: React.FC<AppMenuProps> = ({
                   {t.menu.version(APP_VERSION)}
                 </p>
                 <p className="text-[12px] text-[#c7d4ea]/75">
-                  © 2026 Michael Plein MICHASYN
+                  © 2026 VIBESYSTEMS Michael Plein
                 </p>
               </div>
             </div>
