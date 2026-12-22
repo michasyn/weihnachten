@@ -171,6 +171,14 @@ export function isFireRescueActive(state: TreeFireRescueState): boolean {
   return state.active;
 }
 
+/**
+ * Returns true while the tree is burning, charred, or still being restored by the angel,
+ * and unlocks immediately once the fresh spruce has fully appeared (restoreProgress >= 1).
+ */
+export function isTreeUnavailableForDecorating(state: TreeFireRescueState): boolean {
+  return state.active && state.restoreProgress < 1;
+}
+
 export function triggerTreeFireRescue(
   state: TreeFireRescueState,
   now: number,

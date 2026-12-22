@@ -121,10 +121,10 @@ const DEFAULT_COUNTDOWN_COPY: CountdownCopy = {
   christmasDaysHeadline: 'Frohe Weihnachten!',
   christmasDaysDetail: 'Genieße die gemütlichen Festtage',
   formatDaysHeadline: (days) => `Noch ${days} ${days === 1 ? 'Tag' : 'Tage'}`,
-  formatDaysDetail: (hours, minutes) => `${hours} Std. · ${minutes} Min. bis zur Heiligen Nacht`,
+  formatDaysDetail: (hours, minutes) => `${hours} Std. · ${minutes} Min. bis Heiligabend`,
   formatHoursHeadline: (hours, minutes) =>
     hours > 0 ? `Noch ${hours} Std., ${minutes} Min.` : `Noch ${minutes} Min.`,
-  hoursDetail: 'Bis zur Heiligen Nacht',
+  hoursDetail: 'Bis Heiligabend',
 };
 
 /**

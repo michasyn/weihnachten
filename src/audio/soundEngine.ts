@@ -6,6 +6,7 @@ export interface MusicPlaybackState {
 }
 
 type MusicStateListener = (state: MusicPlaybackState) => void;
+type OrnamentClipId = 'angel' | 'bear' | 'gnome' | 'snowman';
 
 /**
  * Web Audio API Sound Engine + Multi-Track Background Music Controller
@@ -40,7 +41,6 @@ class ChristmasSoundEngine {
       : 0;
   private isMusicPlaying = false;
   private playbackToken = 0;
-  private angelChoirStep = 0;
   private listeners = new Set<MusicStateListener>();
   private noiseBuffer: AudioBuffer | null = null;
   private santaHoHoHoBuffer: AudioBuffer | null = null;
@@ -69,6 +69,39 @@ class ChristmasSoundEngine {
     './assets/aistudio/koiroylers-man-laughing-355974_4c15d3bc.mp3';
   private readonly lamettaSrc = './assets/aistudio/mehr-lametta_ddcd76e9.mp3';
   private readonly hallelujahSrc = './assets/aistudio/hallelujah_d2f19dbf.mp3';
+  private readonly ornamentClipSpecs: Record<
+    OrnamentClipId,
+    { src: string; gain: number; reverb: number; overlap: boolean }
+  > = {
+    angel: {
+      src: './assets/aistudio/Angel_d5dc182f.mp3',
+      gain: 0.48,
+      reverb: 0.22,
+      overlap: false,
+    },
+    bear: {
+      src: './assets/aistudio/teddy_768bb56b.mp3',
+      gain: 0.52,
+      reverb: 0.1,
+      overlap: false,
+    },
+    gnome: {
+      src: './assets/aistudio/wichtel_685ee033.mp3',
+      gain: 0.5,
+      reverb: 0.1,
+      overlap: false,
+    },
+    snowman: {
+      src: './assets/aistudio/Yippie_38d53374.mp3',
+      gain: 0.48,
+      reverb: 0.12,
+      overlap: false,
+    },
+  };
+  private ornamentClipBuffers: Partial<Record<OrnamentClipId, AudioBuffer>> = {};
+  private ornamentClipLoading: Partial<Record<OrnamentClipId, Promise<AudioBuffer | null>>> = {};
+  private activeOrnamentClipSources: Partial<Record<OrnamentClipId, AudioBufferSourceNode>> = {};
+  private activeOrnamentClipEls: Partial<Record<OrnamentClipId, HTMLAudioElement>> = {};
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -345,6 +378,10 @@ class ChristmasSoundEngine {
     void this.preloadSantaLaugh();
     void this.preloadLametta();
     void this.preloadHallelujah();
+    void this.preloadOrnamentClip('angel');
+    void this.preloadOrnamentClip('bear');
+    void this.preloadOrnamentClip('gnome');
+    void this.preloadOrnamentClip('snowman');
 
     if (this.isMusicPlaying) return;
     this.startTrackAtIndex(this.activeTrackIndex, 2200);
@@ -628,6 +665,138 @@ class ChristmasSoundEngine {
     this.playLamettaAudioFallback();
   }
 
+  /** Preloads & decodes an uploaded ornament MP3 clip into Web Audio memory */
+  private preloadOrnamentClip(id: OrnamentClipId): Promise<AudioBuffer | null> {
+    const cached = this.ornamentClipBuffers[id];
+    if (cached) {
+      return Promise.resolve(cached);
+    }
+    const inFlight = this.ornamentClipLoading[id];
+    if (inFlight) {
+      return inFlight;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx || typeof fetch !== 'function') {
+      return Promise.resolve(null);
+    }
+
+    const srcUrl = this.ornamentClipSpecs[id].src;
+    const promise = fetch(srcUrl)
+      .then((res) => {
+        if (!res.ok) throw new Error(`Failed to load ornament audio: ${id}`);
+        return res.arrayBuffer();
+      })
+      .then((arrayBuf) => ctx.decodeAudioData(arrayBuf.slice(0)))
+      .then((decoded) => {
+        this.ornamentClipBuffers[id] = decoded;
+        return decoded;
+      })
+      .catch(() => {
+        delete this.ornamentClipLoading[id];
+        return null;
+      });
+
+    this.ornamentClipLoading[id] = promise;
+    return promise;
+  }
+
+  private stopActiveOrnamentClip(id: OrnamentClipId): void {
+    const activeSrc = this.activeOrnamentClipSources[id];
+    if (activeSrc) {
+      try {
+        activeSrc.stop();
+      } catch {
+        // Already stopped
+      }
+      delete this.activeOrnamentClipSources[id];
+    }
+    const activeEl = this.activeOrnamentClipEls[id];
+    if (activeEl) {
+      try {
+        activeEl.pause();
+        activeEl.currentTime = 0;
+      } catch {
+        // Ignore reset errors
+      }
+    }
+  }
+
+  private playOrnamentClipBuffer(
+    audioCtx: AudioContext,
+    id: OrnamentClipId,
+    buffer: AudioBuffer,
+    pan: number
+  ): void {
+    const spec = this.ornamentClipSpecs[id];
+    if (!spec.overlap) {
+      this.stopActiveOrnamentClip(id);
+    }
+
+    const src = audioCtx.createBufferSource();
+    src.buffer = buffer;
+
+    const gain = audioCtx.createGain();
+    gain.gain.setValueAtTime(spec.gain, audioCtx.currentTime);
+
+    src.connect(gain);
+    this.routeToStage(audioCtx, gain, pan, spec.reverb, buffer.duration + 0.15);
+
+    if (!spec.overlap) {
+      this.activeOrnamentClipSources[id] = src;
+      src.onended = () => {
+        if (this.activeOrnamentClipSources[id] === src) {
+          delete this.activeOrnamentClipSources[id];
+        }
+      };
+    }
+    src.start(audioCtx.currentTime);
+  }
+
+  private playOrnamentClipFallback(id: OrnamentClipId): void {
+    if (typeof window === 'undefined') return;
+    const spec = this.ornamentClipSpecs[id];
+    try {
+      const audio = spec.overlap
+        ? new Audio(spec.src)
+        : (this.activeOrnamentClipEls[id] ?? new Audio(spec.src));
+      if (!spec.overlap) {
+        this.activeOrnamentClipEls[id] = audio;
+        audio.pause();
+        audio.currentTime = 0;
+      }
+      audio.volume = Math.min(1, spec.gain);
+      const p = audio.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {});
+      }
+    } catch {
+      // Ignore playback restriction errors
+    }
+  }
+
+  private playOrnamentClip(id: OrnamentClipId, pan = 0): void {
+    const ctx = this.ensureContext();
+    const cached = this.ornamentClipBuffers[id];
+
+    if (ctx && cached) {
+      this.playOrnamentClipBuffer(ctx, id, cached, pan);
+      return;
+    }
+
+    if (ctx) {
+      void this.preloadOrnamentClip(id).then((decoded) => {
+        if (decoded && this.ctx) {
+          this.playOrnamentClipBuffer(this.ctx, id, decoded, pan);
+        } else {
+          this.playOrnamentClipFallback(id);
+        }
+      });
+      return;
+    }
+
+    this.playOrnamentClipFallback(id);
+  }
+
   private getEffectiveMusicTargetVolume(): number {
     return this.hallelujahDuckActive ? this.targetMusicVolume * 0.25 : this.targetMusicVolume;
   }
@@ -844,12 +1013,15 @@ class ChristmasSoundEngine {
   }
 
   /**
-   * Selects one of the 3 tracks:
+   * Selects a track from the playlist:
    * - If the tapped track is already playing, smoothly pauses background music.
+   * - If the tapped track is the currently paused track, resumes smoothly.
    * - Otherwise immediately starts the endless sequential loop from that track.
    */
   public selectTrack(trackIndex: number): MusicPlaybackState {
     this.ensureContext();
+    if (BACKGROUND_MUSIC_TRACKS.length === 0) return this.getMusicState();
+
     const clampedIndex =
       ((trackIndex % BACKGROUND_MUSIC_TRACKS.length) + BACKGROUND_MUSIC_TRACKS.length) %
       BACKGROUND_MUSIC_TRACKS.length;
@@ -859,8 +1031,88 @@ class ChristmasSoundEngine {
       return this.getMusicState();
     }
 
+    if (!this.isMusicPlaying && this.activeTrackIndex === clampedIndex && this.canResumeCurrentTrack()) {
+      this.resumeCurrentTrack(420);
+      return this.getMusicState();
+    }
+
     this.startTrackAtIndex(clampedIndex, 650);
     return this.getMusicState();
+  }
+
+  /** Toggles between pausing and smoothly resuming/starting background music */
+  public toggleMusicPlayback(): MusicPlaybackState {
+    this.ensureContext();
+    if (BACKGROUND_MUSIC_TRACKS.length === 0) return this.getMusicState();
+
+    if (this.isMusicPlaying) {
+      this.pauseMusic();
+      return this.getMusicState();
+    }
+
+    if (this.canResumeCurrentTrack()) {
+      this.resumeCurrentTrack(420);
+      return this.getMusicState();
+    }
+
+    this.startTrackAtIndex(this.activeTrackIndex, 650);
+    return this.getMusicState();
+  }
+
+  /** Skips to the next track in the continuous sequential playlist and plays it */
+  public nextTrack(): MusicPlaybackState {
+    this.ensureContext();
+    if (BACKGROUND_MUSIC_TRACKS.length === 0) return this.getMusicState();
+    const nextIndex = (this.activeTrackIndex + 1) % BACKGROUND_MUSIC_TRACKS.length;
+    this.startTrackAtIndex(nextIndex, 550);
+    return this.getMusicState();
+  }
+
+  /** Skips to the previous track in the continuous sequential playlist and plays it */
+  public previousTrack(): MusicPlaybackState {
+    this.ensureContext();
+    if (BACKGROUND_MUSIC_TRACKS.length === 0) return this.getMusicState();
+    const len = BACKGROUND_MUSIC_TRACKS.length;
+    const prevIndex = (this.activeTrackIndex - 1 + len) % len;
+    this.startTrackAtIndex(prevIndex, 550);
+    return this.getMusicState();
+  }
+
+  private canResumeCurrentTrack(): boolean {
+    if (!this.musicEl) return false;
+    return Boolean(this.musicEl.src) && this.musicEl.currentTime > 0 && !this.musicEl.ended;
+  }
+
+  private resumeCurrentTrack(fadeInMs: number): void {
+    const audio = this.ensureMusicElement();
+    if (!audio) return;
+
+    this.playbackToken += 1;
+    const token = this.playbackToken;
+    this.isMusicPlaying = true;
+    this.notifyListeners();
+
+    try {
+      this.applyMusicGain(0);
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            if (this.playbackToken !== token || !this.isMusicPlaying) return;
+            this.fadeMusicTo(this.getEffectiveMusicTargetVolume(), fadeInMs);
+          })
+          .catch(() => {
+            if (this.playbackToken !== token) return;
+            this.isMusicPlaying = false;
+            this.notifyListeners();
+          });
+      } else {
+        this.fadeMusicTo(this.getEffectiveMusicTargetVolume(), fadeInMs);
+      }
+    } catch {
+      this.isMusicPlaying = false;
+      this.notifyListeners();
+    }
   }
 
   private pauseMusic(): void {
@@ -1373,53 +1625,9 @@ class ChristmasSoundEngine {
     }
   }
 
-  /** Ethereal 4-part soprano angelic Christmas choir swell ("Aaah -> Oooh") when placing an angel */
+  /** Plays the uploaded Angel.mp3 choir sound when placing an angel ornament */
   public playAngelPlace(): void {
-    const ctx = this.ensureContext();
-    if (!ctx || !this.dryBus || !this.reverbSend) return;
-
-    // Three luminous, radiant soprano Christmas choir harmonies (+1 octave)
-    const voicings: number[][] = [
-      [523.25, 659.25, 783.99, 1046.5], // C5 major radiant
-      [523.25, 698.46, 880.0, 1046.5], // F/C peaceful
-      [493.88, 659.25, 783.99, 1174.66], // Em7 / G6 luminous
-    ];
-    const notes = voicings[this.angelChoirStep % voicings.length];
-    this.angelChoirStep += 1;
-
-    const pans = [-0.42, -0.14, 0.14, 0.42];
-    const gains = [0.09, 0.084, 0.086, 0.076];
-
-    notes.forEach((freq, i) => {
-      this.playAngelicChoirVoice(freq, {
-        startOffset: i * 0.042,
-        gainPeak: gains[i],
-        duration: 2.55 + (i === 0 ? 0.25 : 0),
-        pan: pans[i],
-      });
-    });
-
-    // Whisper-soft cathedral breath air blooming gently alongside the choir
-    const now = ctx.currentTime;
-    const breathSrc = ctx.createBufferSource();
-    breathSrc.buffer = this.getNoiseBuffer(ctx);
-    breathSrc.loop = true;
-
-    const breathFilter = ctx.createBiquadFilter();
-    breathFilter.type = 'bandpass';
-    breathFilter.frequency.setValueAtTime(2150, now);
-    breathFilter.Q.setValueAtTime(1.4, now);
-
-    const breathGain = ctx.createGain();
-    breathGain.gain.setValueAtTime(0.0001, now);
-    breathGain.gain.linearRampToValueAtTime(0.0085, now + 0.36);
-    breathGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.2);
-
-    breathSrc.connect(breathFilter);
-    breathFilter.connect(breathGain);
-    this.routeToStage(ctx, breathGain, 0, 1.5, 2.35);
-    breathSrc.start(now);
-    breathSrc.stop(now + 2.3);
+    this.playOrnamentClip('angel', 0);
   }
 
   /** Soft silk ribbon rustle + tender silver jingle bell when placing a bow */
@@ -1435,6 +1643,124 @@ class ChristmasSoundEngine {
       character: 'glass',
     });
     this.playSleighShimmer(0.03, 0.024, 3);
+  }
+
+  /** Synthesizes a fine, bright metallic Christmas handbell ("Christkind-Glöckchen") ringing on the branch */
+  private playTinySilverBell(pan: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.dryBus || !this.reverbSend) return;
+
+    const baseNow = ctx.currentTime;
+    // Slight natural pitch variation per bell ornament (around C7 / D7 for a fine bright tinkle)
+    const baseFreq = 2093.0 * (0.97 + Math.random() * 0.08);
+    // Classic metallic bell overtone ratios (fundamental, octave, metallic tierce/fifth, bright shimmer)
+    const partials: Array<{ ratio: number; gain: number; decay: number }> = [
+      { ratio: 1.0, gain: 0.56, decay: 1.45 },
+      { ratio: 2.0, gain: 0.34, decay: 0.88 },
+      { ratio: 2.756, gain: 0.24, decay: 0.52 },
+      { ratio: 4.07, gain: 0.14, decay: 0.3 },
+      { ratio: 5.404, gain: 0.075, decay: 0.16 },
+    ];
+
+    // Natural 3-strike swinging tinkle (initial hang + two gentle swing clinks)
+    const strikes = [
+      { delay: 0.0, velocity: 0.105, freqMult: 1.0 },
+      { delay: 0.082, velocity: 0.078, freqMult: 1.004 },
+      { delay: 0.175, velocity: 0.052, freqMult: 0.997 },
+    ];
+
+    const bellBus = ctx.createGain();
+    bellBus.gain.setValueAtTime(1, baseNow);
+    this.routeToStage(ctx, bellBus, pan, 1.35, 1.95);
+
+    for (const strike of strikes) {
+      const t0 = baseNow + strike.delay;
+      for (const p of partials) {
+        const freq = baseFreq * strike.freqMult * p.ratio;
+        if (freq > 15500) continue;
+
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, t0);
+
+        const g = ctx.createGain();
+        const peak = strike.velocity * p.gain;
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(peak, t0 + 0.003);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + p.decay);
+
+        osc.connect(g);
+        g.connect(bellBus);
+        osc.start(t0);
+        osc.stop(t0 + p.decay + 0.04);
+      }
+
+      // Crisp tiny metallic clapper-impact ping
+      const pingSrc = ctx.createBufferSource();
+      pingSrc.buffer = this.getNoiseBuffer(ctx);
+      const pingFilter = ctx.createBiquadFilter();
+      pingFilter.type = 'bandpass';
+      pingFilter.frequency.setValueAtTime(6200, t0);
+      pingFilter.Q.setValueAtTime(5.5, t0);
+      const pingGain = ctx.createGain();
+      pingGain.gain.setValueAtTime(0.0001, t0);
+      pingGain.gain.linearRampToValueAtTime(strike.velocity * 0.22, t0 + 0.0015);
+      pingGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.022);
+
+      pingSrc.connect(pingFilter);
+      pingFilter.connect(pingGain);
+      pingGain.connect(bellBus);
+      pingSrc.start(t0);
+      pingSrc.stop(t0 + 0.03);
+    }
+  }
+
+  /** Delicate festive chimes when hanging stars, bells (synthesized silver bell), hearts & candy canes */
+  public playCharmPlace(variant: 'star' | 'bell' | 'heart' | 'candycane'): void {
+    const pan = (Math.random() - 0.5) * 0.3;
+    if (variant === 'bell') {
+      this.playTinySilverBell(pan);
+    } else if (variant === 'star') {
+      this.playSoftRustle(0.038, 0.14, 2800);
+      [1318.51, 1567.98].forEach((freq, i) => {
+        this.playChristmasBell(freq, {
+          startOffset: i * 0.048,
+          gainPeak: 0.062,
+          duration: 1.8,
+          brightness: 1.18,
+          pan: pan + i * 0.07,
+          reverb: 1.3,
+          character: 'chime',
+        });
+      });
+    } else if (variant === 'heart') {
+      this.playSoftRustle(0.042, 0.16, 1900);
+      [880.0, 1108.73].forEach((freq, i) => {
+        this.playChristmasBell(freq, {
+          startOffset: i * 0.052,
+          gainPeak: 0.065,
+          duration: 1.85,
+          brightness: 1.0,
+          pan: pan + i * 0.06,
+          reverb: 1.25,
+          character: 'celesta',
+        });
+      });
+    } else {
+      // Candy cane: crisp playful high glass tinkle
+      this.playSoftRustle(0.045, 0.15, 2400);
+      [987.77, 1318.51].forEach((freq, i) => {
+        this.playChristmasBell(freq, {
+          startOffset: i * 0.045,
+          gainPeak: 0.064,
+          duration: 1.55,
+          brightness: 1.12,
+          pan: pan + i * 0.08,
+          reverb: 1.18,
+          character: 'glass',
+        });
+      });
+    }
   }
 
   /** Gentle evergreen branch rustle + cozy winter bell accent for nature ornaments */
@@ -1456,6 +1782,12 @@ class ChristmasSoundEngine {
       reverb: 1.12,
       character: variant === 'berries' ? 'glass' : 'celesta',
     });
+  }
+
+  /** Plays the assigned MP3 clip when hanging a snowman, teddy bear, or gnome figurine */
+  public playFigurePlace(variant: 'snowman' | 'bear' | 'gnome'): void {
+    const pan = (Math.random() - 0.5) * 0.28;
+    this.playOrnamentClip(variant, pan);
   }
 
   /** Flowing festive chime & sleigh-bell cascade when cycling garlands */

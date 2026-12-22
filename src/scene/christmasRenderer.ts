@@ -72,6 +72,7 @@ import {
   drawFireRescueOverlay,
   FireRescueStepEvents,
   isFireRescueActive,
+  isTreeUnavailableForDecorating,
   stepFireRescue,
   TreeFireRescueState,
   triggerTreeFireRescue,
@@ -269,6 +270,18 @@ export function isResetAnimationActive(ambient: RendererAmbientState): boolean {
 
 export function isFireRescueSequenceActive(ambient: RendererAmbientState): boolean {
   return isFireRescueActive(ambient.fireRescue);
+}
+
+/**
+ * Returns true while decoration controls should be disabled & dimmed:
+ * during the Wichtel-Bulldozer sweep and during the tree fire until the angel finishes
+ * conjuring the new tree.
+ */
+export function isTreeLockedForDecorating(ambient: RendererAmbientState): boolean {
+  return (
+    isBulldozerResetActive(ambient.resetSequence) ||
+    isTreeUnavailableForDecorating(ambient.fireRescue)
+  );
 }
 
 export function startTreeFireRescue(
@@ -1161,7 +1174,7 @@ function updateAndDrawCachedTreeStage(
   }
 
   const garlandIsStatic =
-    (scene.garlandStyle === 1 || scene.garlandStyle === 2) &&
+    (scene.garlandStyle === 1 || scene.garlandStyle === 2 || scene.garlandStyle === 4) &&
     now - scene.garlandChangedAt >= GARLAND_SETTLE_MS;
   const drawLiveGarland = scene.garlandStyle > 0 && !garlandIsStatic;
 
@@ -1811,12 +1824,20 @@ function drawGarlands(
   const reveal = Math.max(0, Math.min(1, (now - changedAt) / 420));
   const easedReveal = 1 - Math.pow(1 - reveal, 3);
 
-  const swags = [
-    { yLeft: 186, yRight: 204, sag: 24 },
-    { yLeft: 260, yRight: 286, sag: 32 },
-    { yLeft: 342, yRight: 374, sag: 38 },
-    { yLeft: 426, yRight: 462, sag: 42 },
-  ];
+  const swags =
+    style === 4
+      ? [
+          { yLeft: 212, yRight: 180, sag: 11 },
+          { yLeft: 298, yRight: 254, sag: 15 },
+          { yLeft: 388, yRight: 336, sag: 17 },
+          { yLeft: 480, yRight: 422, sag: 19 },
+        ]
+      : [
+          { yLeft: 186, yRight: 204, sag: 24 },
+          { yLeft: 260, yRight: 286, sag: 32 },
+          { yLeft: 342, yRight: 374, sag: 38 },
+          { yLeft: 426, yRight: 462, sag: 42 },
+        ];
 
   ctx.save();
   for (let sIdx = 0; sIdx < swags.length; sIdx++) {
@@ -2035,6 +2056,135 @@ function drawGarlands(
         ctx.arc(pt.x, pt.y, 2.2, 0, Math.PI * 2);
       }
       ctx.fill();
+    } else if (style === 4) {
+      // Style 4: Plush Shimmering Crimson-Red Metallic Tinsel Garland
+      const curveSteps = 32;
+      const maxCurveSteps = Math.max(2, Math.floor(curveSteps * easedReveal));
+
+      // Rich soft contact shadow behind the plush red boa so it stands out vividly on dark spruce
+      ctx.strokeStyle = 'rgba(14, 4, 8, 0.42)';
+      ctx.lineWidth = 15.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let i = 0; i <= maxCurveSteps; i++) {
+        const pt = samplePoint(i / curveSteps);
+        if (i === 0) ctx.moveTo(pt.x, pt.y + 2.8);
+        else ctx.lineTo(pt.x, pt.y + 2.8);
+      }
+      ctx.stroke();
+
+      // Deep ruby twisted inner core
+      ctx.strokeStyle = '#6f0612';
+      ctx.lineWidth = 5.4;
+      ctx.beginPath();
+      for (let i = 0; i <= maxCurveSteps; i++) {
+        const pt = samplePoint(i / curveSteps);
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.stroke();
+
+      // Deterministic PRNG per swag so plush red foil needles remain rock-steady
+      let seed = ((sIdx + 17) * 2654435761) >>> 0;
+      const nextRand = () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+
+      const stationCount = 76 + sIdx * 20;
+      const maxStations = Math.max(3, Math.floor(stationCount * easedReveal));
+
+      const deepRedSegs: number[] = [];
+      const crimsonSegs: number[] = [];
+      const brightRedSegs: number[] = [];
+      const foilSpecularSegs: number[] = [];
+      const glintDots: number[] = [];
+
+      for (let i = 0; i <= stationCount; i++) {
+        const u = i / stationCount;
+        const pt = samplePoint(u);
+        const dx = 2 * (1 - u) * (cx - x0) + 2 * u * (x2 - cx);
+        const dy = 2 * (1 - u) * (cy - y0) + 2 * u * (y2 - cy);
+        const tanAngle = Math.atan2(dy, dx);
+        const endTaper = 0.68 + 0.32 * Math.min(1, u * 11, (1 - u) * 11);
+        const visible = i <= maxStations;
+
+        // 9 dense radiating fine foil strands per station for a lush, fluffy red boa look
+        for (let b = 0; b < 9; b++) {
+          const r1 = nextRand();
+          const r2 = nextRand();
+          const r3 = nextRand();
+          const r4 = nextRand();
+          if (!visible) continue;
+
+          const side = b % 2 === 0 ? 1 : -1;
+          const splay = side * (0.45 + r1 * 1.18) + (r2 - 0.5) * 0.48;
+          const angle = tanAngle + splay;
+          const baseJitter = (r3 - 0.5) * 3.2;
+          const perpAngle = tanAngle + Math.PI * 0.5;
+          const bx = pt.x + Math.cos(perpAngle) * baseJitter;
+          const by = pt.y + Math.sin(perpAngle) * baseJitter;
+          const len = (5.8 + r4 * 6.0) * endTaper;
+          const ex = bx + Math.cos(angle) * len;
+          const ey = by + Math.sin(angle) * len;
+
+          if (b === 0 || b === 1) {
+            deepRedSegs.push(bx, by, ex, ey);
+          } else if (b === 2 || b === 3 || b === 4) {
+            crimsonSegs.push(bx, by, ex, ey);
+          } else if (b === 5 || b === 6) {
+            brightRedSegs.push(bx, by, ex, ey);
+          } else {
+            const hx = bx + Math.cos(angle) * len * 0.86;
+            const hy = by + Math.sin(angle) * len * 0.86;
+            foilSpecularSegs.push(bx, by, hx, hy);
+            if (r1 > 0.52) {
+              glintDots.push(
+                bx + Math.cos(angle) * len * (0.38 + r2 * 0.46),
+                by + Math.sin(angle) * len * (0.38 + r2 * 0.46),
+                0.72 + r3 * 0.72
+              );
+            }
+          }
+        }
+      }
+
+      const strokeBatch = (segs: number[], color: string, width: number) => {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (let k = 0; k < segs.length; k += 4) {
+          ctx.moveTo(segs[k], segs[k + 1]);
+          ctx.lineTo(segs[k + 2], segs[k + 3]);
+        }
+        ctx.stroke();
+      };
+
+      // Layer 1: Deep ruby shadow foil for rich plush volume
+      strokeBatch(deepRedSegs, '#8d0816', 1.65);
+      // Layer 2: Saturated festive crimson main tinsel needles
+      strokeBatch(crimsonSegs, '#d01224', 1.32);
+      // Layer 3: Bright metallic ruby-scarlet outer sheen
+      strokeBatch(brightRedSegs, '#f42b3f', 1.08);
+      // Layer 4: Sparkling pink-silver foil reflections (boosted by candlelight warmth)
+      strokeBatch(
+        foilSpecularSegs,
+        `rgba(255, 168, 178, ${(0.72 + warmth * 0.24).toFixed(3)})`,
+        0.82
+      );
+
+      // Tiny crisp white-rose metallic glitter glints along the red tinsel
+      ctx.fillStyle = `rgba(255, 236, 240, ${(0.72 + warmth * 0.26).toFixed(3)})`;
+      ctx.beginPath();
+      for (let k = 0; k < glintDots.length; k += 3) {
+        const gx = glintDots[k];
+        const gy = glintDots[k + 1];
+        const gr = glintDots[k + 2];
+        ctx.moveTo(gx + gr, gy);
+        ctx.arc(gx, gy, gr, 0, Math.PI * 2);
+      }
+      ctx.fill();
     }
   }
   ctx.restore();
@@ -2233,6 +2383,20 @@ function getOrnamentHangDrop(kind: PlacedOrnament['kind']): number {
       return 16.5;
     case 'angel':
       return 17;
+    case 'snowman':
+      return 17;
+    case 'bear':
+      return 16;
+    case 'gnome':
+      return 18;
+    case 'star':
+      return 15;
+    case 'bell':
+      return 16;
+    case 'heart':
+      return 15.5;
+    case 'candycane':
+      return 16;
     case 'apple':
       return 15.5;
     case 'acorn':
@@ -2295,8 +2459,22 @@ function drawOrnament(
     drawBaubleOrnament(ctx, orn, localLight);
   } else if (orn.kind === 'angel') {
     drawAngelOrnament(ctx, localLight);
+  } else if (orn.kind === 'snowman') {
+    drawSnowmanOrnament(ctx, localLight);
+  } else if (orn.kind === 'bear') {
+    drawBearOrnament(ctx, localLight);
+  } else if (orn.kind === 'gnome') {
+    drawGnomeOrnament(ctx, localLight);
   } else if (orn.kind === 'bow') {
     drawBowOrnament(ctx, orn, localLight);
+  } else if (orn.kind === 'star') {
+    drawStarOrnament(ctx, orn, localLight);
+  } else if (orn.kind === 'bell') {
+    drawBellOrnament(ctx, localLight);
+  } else if (orn.kind === 'heart') {
+    drawHeartOrnament(ctx, orn, localLight);
+  } else if (orn.kind === 'candycane') {
+    drawCandyCaneOrnament(ctx, localLight);
   } else if (orn.kind === 'pinecone') {
     drawPineconeOrnament(ctx, localLight);
   } else if (orn.kind === 'berries') {
@@ -2450,71 +2628,146 @@ function drawBaubleOrnament(
   ctx.fill();
 }
 
-/** Natural woodland pinecone ornament with layered woody scales & sunlit tips */
+/** Natural woodland pinecone ornament with layered woody scales & frosted snow dusting */
 function drawPineconeOrnament(ctx: CanvasRenderingContext2D, localLight: number): void {
   ctx.save();
 
   // Subtle drop shadow against the spruce needles
-  ctx.fillStyle = 'rgba(4, 14, 8, 0.38)';
+  ctx.fillStyle = 'rgba(4, 14, 8, 0.44)';
   ctx.beginPath();
-  ctx.ellipse(1.2, 2.2, 8.2, 11.4, 0, 0, Math.PI * 2);
+  ctx.ellipse(1.3, 2.4, 8.6, 11.6, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Tiny woody stem at top
-  ctx.strokeStyle = '#3b2416';
-  ctx.lineWidth = 1.6;
+  // Natural rustic twine loop/string at the top
+  ctx.strokeStyle = '#c8af8c';
+  ctx.lineWidth = 1.35;
+  ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(0, -13.5);
-  ctx.lineTo(0, -10);
+  ctx.moveTo(0, -14.2);
+  ctx.lineTo(0, -10.2);
   ctx.stroke();
 
-  // Dark inner cone body
-  ctx.fillStyle = '#2d180e';
+  // Dark inner recessed cone core (gives rich contrast behind snowy scale tips)
+  ctx.fillStyle = '#24120a';
   ctx.beginPath();
-  ctx.ellipse(0, 0, 7.6, 10.6, 0, 0, Math.PI * 2);
+  ctx.moveTo(0, -10.8);
+  ctx.bezierCurveTo(6.8, -10.4, 8.8, -4.5, 7.2, 2.8);
+  ctx.bezierCurveTo(5.8, 8.4, 2.6, 11.2, 0, 11.6);
+  ctx.bezierCurveTo(-2.6, 11.2, -5.8, 8.4, -7.2, 2.8);
+  ctx.bezierCurveTo(-8.8, -4.5, -6.8, -10.4, 0, -10.8);
+  ctx.closePath();
   ctx.fill();
 
-  // Overlapping rows of sculpted pinecone scales from top to bottom
+  // Overlapping rows of sculpted pinecone scales from top (fuller) to bottom (tapered)
   const rows = [
-    { y: -8.2, count: 2, spread: 2.8, sw: 3.1, sh: 2.5 },
-    { y: -5.4, count: 3, spread: 5.2, sw: 3.3, sh: 2.7 },
-    { y: -2.2, count: 4, spread: 7.4, sw: 3.4, sh: 2.9 },
-    { y: 1.2, count: 4, spread: 7.4, sw: 3.4, sh: 2.9 },
-    { y: 4.5, count: 3, spread: 5.6, sw: 3.3, sh: 2.8 },
-    { y: 7.6, count: 2, spread: 3.0, sw: 3.0, sh: 2.6 },
+    { y: -8.6, count: 3, spread: 4.1, sw: 2.9, sh: 2.4, snowWeight: 1.0 },
+    { y: -5.8, count: 4, spread: 6.3, sw: 3.1, sh: 2.6, snowWeight: 0.92 },
+    { y: -2.6, count: 4, spread: 7.0, sw: 3.3, sh: 2.8, snowWeight: 0.86 },
+    { y: 0.7, count: 4, spread: 6.4, sw: 3.2, sh: 2.8, snowWeight: 0.8 },
+    { y: 4.0, count: 3, spread: 5.0, sw: 3.1, sh: 2.7, snowWeight: 0.76 },
+    { y: 7.1, count: 3, spread: 3.1, sw: 2.7, sh: 2.5, snowWeight: 0.72 },
+    { y: 9.7, count: 1, spread: 0.0, sw: 2.4, sh: 2.2, snowWeight: 0.74 },
   ];
 
-  const rimTint = localLight > 0.25 ? '#d9ab78' : '#b78962';
-  for (const row of rows) {
+  const rimTint = localLight > 0.25 ? '#c68d5c' : '#9e6b43';
+  const snowBright = localLight > 0.28 ? '#fffcf5' : '#f4f8ff';
+  const snowShade = localLight > 0.28 ? '#e6e0d5' : '#d6e3f2';
+
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
     for (let i = 0; i < row.count; i++) {
       const u = row.count === 1 ? 0 : (i / (row.count - 1)) * 2 - 1;
       const sx = u * row.spread;
-      const sy = row.y + Math.abs(u) * 0.9;
+      const sy = row.y + Math.abs(u) * 0.75;
 
+      // Woody brown scale body
       const scaleGrad = ctx.createLinearGradient(sx, sy - row.sh, sx, sy + row.sh);
-      scaleGrad.addColorStop(0, '#3a1f12');
-      scaleGrad.addColorStop(0.58, '#6a3c24');
+      scaleGrad.addColorStop(0, '#32190d');
+      scaleGrad.addColorStop(0.55, '#683b22');
       scaleGrad.addColorStop(1, rimTint);
 
       ctx.fillStyle = scaleGrad;
-      ctx.strokeStyle = '#24120a';
+      ctx.strokeStyle = '#1d0d06';
       ctx.lineWidth = 0.65;
       ctx.beginPath();
-      ctx.moveTo(sx - row.sw, sy - row.sh * 0.3);
-      ctx.quadraticCurveTo(sx, sy + row.sh * 1.25, sx + row.sw, sy - row.sh * 0.3);
-      ctx.quadraticCurveTo(sx, sy - row.sh * 0.85, sx - row.sw, sy - row.sh * 0.3);
+      ctx.moveTo(sx - row.sw, sy - row.sh * 0.35);
+      ctx.quadraticCurveTo(sx, sy + row.sh * 1.28, sx + row.sw, sy - row.sh * 0.35);
+      ctx.quadraticCurveTo(sx, sy - row.sh * 0.85, sx - row.sw, sy - row.sh * 0.35);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+
+      // Frosted snow flocking dusted along the protruding outer tip & lower ridge of each scale
+      const edgeBoost = Math.abs(u) > 0.6 ? 1.08 : 0.94;
+      const snowAlpha = Math.min(0.96, (0.76 + localLight * 0.14) * row.snowWeight * edgeBoost);
+
+      // Soft cool snow base rim
+      ctx.strokeStyle = snowShade;
+      ctx.globalAlpha = snowAlpha * 0.85;
+      ctx.lineWidth = 1.65 * row.snowWeight;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(sx - row.sw * 0.78, sy + row.sh * 0.08);
+      ctx.quadraticCurveTo(sx, sy + row.sh * 1.16, sx + row.sw * 0.78, sy + row.sh * 0.08);
+      ctx.stroke();
+
+      // Crisp bright snow crest & snowy textured dots (flocked snow look)
+      ctx.strokeStyle = snowBright;
+      ctx.globalAlpha = snowAlpha;
+      ctx.lineWidth = 1.05 * row.snowWeight;
+      ctx.beginPath();
+      ctx.moveTo(sx - row.sw * 0.66, sy + row.sh * 0.16);
+      ctx.quadraticCurveTo(sx, sy + row.sh * 1.05, sx + row.sw * 0.66, sy + row.sh * 0.16);
+      ctx.stroke();
+
+      // Tiny flocked snow tufts on the tip so the snow reads organic rather than smooth paint
+      ctx.fillStyle = snowBright;
+      const tuftSeed = (r * 7 + i * 13) % 5;
+      const tuftOffset = (tuftSeed - 2) * 0.32;
+      ctx.beginPath();
+      ctx.arc(sx + tuftOffset, sy + row.sh * 0.62, 0.95 * row.snowWeight, 0, Math.PI * 2);
+      ctx.arc(sx - row.sw * 0.42, sy + row.sh * 0.34, 0.72 * row.snowWeight, 0, Math.PI * 2);
+      ctx.arc(sx + row.sw * 0.44, sy + row.sh * 0.36, 0.7 * row.snowWeight, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
     }
   }
 
-  // Delicate frost / warm highlight crest along lower scale tips
-  ctx.fillStyle = `rgba(248, 232, 206, ${(0.22 + localLight * 0.25).toFixed(3)})`;
-  ctx.beginPath();
-  ctx.ellipse(-1.5, 2.5, 4.2, 1.3, -0.15, 0, Math.PI * 2);
-  ctx.fill();
+  // Light snowy dusting resting along the upper crown shoulder of the pinecone
+  ctx.fillStyle = snowBright;
+  ctx.globalAlpha = 0.9;
+  const crownPuffs: Array<[number, number, number]> = [
+    [-4.2, -9.1, 1.15],
+    [-2.4, -10.1, 1.35],
+    [-0.4, -10.6, 1.45],
+    [1.7, -10.2, 1.35],
+    [3.8, -9.2, 1.2],
+    [-5.5, -7.6, 0.95],
+    [5.4, -7.7, 0.95],
+  ];
+  for (const [cx, cy, cr] of crownPuffs) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, cr, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
+  // Subtle crystalline frost glints catching the candlelight
+  ctx.fillStyle = '#ffffff';
+  ctx.globalAlpha = Math.min(1, 0.75 + localLight * 0.25);
+  const sparkles: Array<[number, number, number]> = [
+    [-2.8, -5.0, 0.55],
+    [3.4, -2.0, 0.6],
+    [-4.2, 1.1, 0.55],
+    [1.6, 4.4, 0.6],
+    [-1.4, 7.6, 0.5],
+  ];
+  for (const [gx, gy, gr] of sparkles) {
+    ctx.beginPath();
+    ctx.arc(gx, gy, gr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.globalAlpha = 1;
   ctx.restore();
 }
 
@@ -2867,6 +3120,501 @@ function drawAngelOrnament(ctx: CanvasRenderingContext2D, localLight: number): v
   drawMiniStar(ctx, 0, 2.2, 3.2);
 }
 
+/** Cozy winter snowman ornament with tilted top hat, red scarf & carrot nose */
+function drawSnowmanOrnament(ctx: CanvasRenderingContext2D, localLight: number): void {
+  ctx.save();
+
+  // Golden hanging thread
+  ctx.strokeStyle = 'rgba(235, 205, 128, 0.82)';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(0, -17);
+  ctx.lineTo(1.2, -12.5);
+  ctx.stroke();
+
+  // Soft drop shadow against the spruce needles
+  ctx.fillStyle = 'rgba(4, 14, 9, 0.36)';
+  ctx.beginPath();
+  ctx.ellipse(1.2, 7.6, 8.6, 7.4, 0, 0, Math.PI * 2);
+  ctx.ellipse(1.1, -2.8, 6.0, 5.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const warmEdge = localLight > 0.25 ? '#efe9df' : '#d5e4ee';
+  const coolShadow = localLight > 0.25 ? '#d8d2c8' : '#b9d0de';
+
+  // Lower snowball body
+  const bellyGrad = ctx.createRadialGradient(-2.6, 3.4, 1.0, 0, 6.4, 9.2);
+  bellyGrad.addColorStop(0, '#ffffff');
+  bellyGrad.addColorStop(0.68, warmEdge);
+  bellyGrad.addColorStop(1, coolShadow);
+  ctx.fillStyle = bellyGrad;
+  ctx.beginPath();
+  ctx.ellipse(0, 6.5, 8.2, 7.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Upper head snowball
+  const headGrad = ctx.createRadialGradient(-2.0, -5.8, 0.8, 0, -3.5, 6.8);
+  headGrad.addColorStop(0, '#ffffff');
+  headGrad.addColorStop(0.7, warmEdge);
+  headGrad.addColorStop(1, coolShadow);
+  ctx.fillStyle = headGrad;
+  ctx.beginPath();
+  ctx.ellipse(0, -3.5, 5.8, 5.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Two coal buttons on the belly
+  ctx.fillStyle = '#203640';
+  for (const by of [5.4, 8.6]) {
+    ctx.beginPath();
+    ctx.arc(0.2, by, 1.08, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Red scarf tail draped down the left side
+  const tailGrad = ctx.createLinearGradient(-4.5, 1, -1.5, 8.8);
+  tailGrad.addColorStop(0, '#cf192a');
+  tailGrad.addColorStop(0.5, '#ef3242');
+  tailGrad.addColorStop(1, '#d82032');
+  ctx.fillStyle = tailGrad;
+  ctx.beginPath();
+  ctx.moveTo(-4.0, 1.2);
+  ctx.quadraticCurveTo(-5.3, 4.8, -5.1, 7.6);
+  ctx.quadraticCurveTo(-4.8, 9.1, -3.2, 8.9);
+  ctx.quadraticCurveTo(-2.1, 8.7, -1.9, 7.2);
+  ctx.quadraticCurveTo(-1.8, 4.4, -0.9, 1.6);
+  ctx.closePath();
+  ctx.fill();
+
+  // Cozy red scarf collar
+  const scarfGrad = ctx.createLinearGradient(-6.2, -0.2, 6.2, 2.5);
+  scarfGrad.addColorStop(0, '#ff4554');
+  scarfGrad.addColorStop(0.55, '#e22133');
+  scarfGrad.addColorStop(1, '#ba1626');
+  ctx.fillStyle = scarfGrad;
+  ctx.beginPath();
+  ctx.roundRect(-6.0, -0.4, 12.0, 3.0, 1.5);
+  ctx.fill();
+
+  // Coal eyes with tiny glints
+  ctx.fillStyle = '#1d323b';
+  for (const ex of [-1.7, 1.7]) {
+    ctx.beginPath();
+    ctx.arc(ex, -4.5, 1.0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.beginPath();
+    ctx.arc(ex - 0.3, -4.85, 0.28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1d323b';
+  }
+
+  // Bright orange carrot nose pointing slightly right
+  const noseGrad = ctx.createLinearGradient(-0.5, -3.5, 4.2, -2.0);
+  noseGrad.addColorStop(0, '#ffad22');
+  noseGrad.addColorStop(1, '#ed6f00');
+  ctx.fillStyle = noseGrad;
+  ctx.beginPath();
+  ctx.moveTo(-0.2, -3.7);
+  ctx.quadraticCurveTo(-1.1, -2.8, -0.1, -1.9);
+  ctx.lineTo(3.9, -2.45);
+  ctx.quadraticCurveTo(4.4, -2.75, 3.9, -3.05);
+  ctx.closePath();
+  ctx.fill();
+
+  // Jaunty tilted slate-teal top hat with red hatband
+  ctx.save();
+  ctx.translate(2.2, -9.7);
+  ctx.rotate(0.35);
+
+  const hatGrad = ctx.createLinearGradient(-4.5, -4, 4.5, 2);
+  hatGrad.addColorStop(0, '#3a5760');
+  hatGrad.addColorStop(1, '#1d3138');
+  ctx.fillStyle = hatGrad;
+  ctx.beginPath();
+  ctx.moveTo(-4.1, 1.2);
+  ctx.lineTo(-4.7, -4.6);
+  ctx.quadraticCurveTo(-4.7, -5.4, -3.8, -5.4);
+  ctx.lineTo(3.8, -5.4);
+  ctx.quadraticCurveTo(4.7, -5.4, 4.7, -4.6);
+  ctx.lineTo(4.1, 1.2);
+  ctx.closePath();
+  ctx.fill();
+
+  // Bright red hatband
+  ctx.fillStyle = '#ec3443';
+  ctx.beginPath();
+  ctx.moveTo(-4.28, -1.2);
+  ctx.lineTo(4.28, -1.2);
+  ctx.lineTo(4.12, 0.9);
+  ctx.lineTo(-4.12, 0.9);
+  ctx.closePath();
+  ctx.fill();
+
+  // Hat brim
+  ctx.fillStyle = '#243a42';
+  ctx.beginPath();
+  ctx.roundRect(-6.0, 0.5, 12.0, 1.8, 0.9);
+  ctx.fill();
+
+  ctx.restore();
+  ctx.restore();
+}
+
+/** Cute honey-brown teddy bear ornament with blue eyes, smile & cream paws */
+function drawBearOrnament(ctx: CanvasRenderingContext2D, localLight: number): void {
+  ctx.save();
+
+  // Golden hanging thread
+  ctx.strokeStyle = 'rgba(235, 205, 128, 0.82)';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(0, -16);
+  ctx.lineTo(0, -11.5);
+  ctx.stroke();
+
+  // Soft drop shadow against the spruce needles
+  ctx.fillStyle = 'rgba(4, 14, 9, 0.38)';
+  ctx.beginPath();
+  ctx.ellipse(1.1, 5.2, 8.2, 8.0, 0, 0, Math.PI * 2);
+  ctx.ellipse(1.0, -4.8, 6.8, 6.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const furLight = localLight > 0.25 ? '#cf8c47' : '#bf7e3c';
+  const furBase = '#a9682c';
+  const furShade = '#844b1b';
+  const cream = '#f3cd92';
+  const outline = '#241208';
+
+  // Outstretched rounded arms with cream paws
+  for (const dir of [-1, 1]) {
+    ctx.save();
+    ctx.translate(dir * 6.8, 3.6);
+    ctx.rotate(dir * 0.72);
+
+    ctx.fillStyle = furBase;
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 0.95;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 2.5, 4.7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cream paw tip
+    ctx.fillStyle = cream;
+    ctx.beginPath();
+    ctx.ellipse(0, 3.3, 1.9, 1.45, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Plump seated body
+  const bodyGrad = ctx.createRadialGradient(-1.8, 2.5, 1, 0, 4.8, 8.2);
+  bodyGrad.addColorStop(0, furLight);
+  bodyGrad.addColorStop(0.75, furBase);
+  bodyGrad.addColorStop(1, furShade);
+  ctx.fillStyle = bodyGrad;
+  ctx.strokeStyle = outline;
+  ctx.lineWidth = 1.0;
+  ctx.beginPath();
+  ctx.ellipse(0, 4.8, 6.3, 6.9, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Subtle curved chest seam detail
+  ctx.strokeStyle = 'rgba(36, 18, 8, 0.45)';
+  ctx.lineWidth = 0.6;
+  ctx.beginPath();
+  ctx.arc(0, -0.5, 4.2, 0.22 * Math.PI, 0.78 * Math.PI);
+  ctx.stroke();
+
+  // Seated round feet with cream paw pads
+  for (const dir of [-1, 1]) {
+    ctx.save();
+    ctx.translate(dir * 5.2, 9.6);
+    ctx.rotate(dir * -0.26);
+
+    ctx.fillStyle = furBase;
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 0.95;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 3.3, 4.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = cream;
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.ellipse(0, 0.25, 2.15, 2.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Round teddy ears
+  for (const dir of [-1, 1]) {
+    ctx.fillStyle = furLight;
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 0.95;
+    ctx.beginPath();
+    ctx.arc(dir * 5.2, -9.5, 2.9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = furShade;
+    ctx.lineWidth = 0.65;
+    ctx.beginPath();
+    ctx.arc(dir * 5.2, -9.5, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Round teddy head
+  const headGrad = ctx.createRadialGradient(-2.0, -7.2, 1.0, 0, -5.2, 7.2);
+  headGrad.addColorStop(0, furLight);
+  headGrad.addColorStop(0.75, furBase);
+  headGrad.addColorStop(1, furShade);
+  ctx.fillStyle = headGrad;
+  ctx.strokeStyle = outline;
+  ctx.lineWidth = 1.0;
+  ctx.beginPath();
+  ctx.ellipse(0, -5.2, 6.4, 5.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Cream oval muzzle
+  ctx.fillStyle = cream;
+  ctx.strokeStyle = outline;
+  ctx.lineWidth = 0.7;
+  ctx.beginPath();
+  ctx.ellipse(0, -2.9, 3.2, 2.35, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Glossy black nose
+  ctx.fillStyle = '#1a1513';
+  ctx.beginPath();
+  ctx.moveTo(-1.25, -4.1);
+  ctx.quadraticCurveTo(0, -4.55, 1.25, -4.1);
+  ctx.quadraticCurveTo(1.3, -3.2, 0, -2.85);
+  ctx.quadraticCurveTo(-1.3, -3.2, -1.25, -4.1);
+  ctx.closePath();
+  ctx.fill();
+
+  // Nose shine
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
+  ctx.beginPath();
+  ctx.ellipse(-0.35, -3.95, 0.45, 0.22, -0.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Sweet smiling mouth
+  ctx.strokeStyle = outline;
+  ctx.lineWidth = 0.72;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, -2.9);
+  ctx.lineTo(0, -1.65);
+  ctx.moveTo(-1.6, -2.15);
+  ctx.quadraticCurveTo(0, -1.05, 1.6, -2.15);
+  ctx.stroke();
+
+  // Expressive blue-ringed teddy eyes
+  for (const dir of [-1, 1]) {
+    const ex = dir * 2.35;
+    const ey = -5.75;
+    ctx.fillStyle = '#0e6996';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 0.65;
+    ctx.beginPath();
+    ctx.arc(ex, ey, 1.25, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#0b0e12';
+    ctx.beginPath();
+    ctx.arc(ex, ey, 0.76, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(ex + 0.3, ey - 0.35, 0.34, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+/** Tiny crisp 6-spoke snowflake helper for the gnome's festive red hat */
+function drawTinySnowflake(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 0.62;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 3; i++) {
+    const a = (i * Math.PI) / 3;
+    const dx = Math.cos(a) * r;
+    const dy = Math.sin(a) * r;
+    ctx.beginPath();
+    ctx.moveTo(-dx, -dy);
+    ctx.lineTo(dx, dy);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Nordic Christmas gnome (Wichtel) ornament with curled snowflake hat & fluffy white beard */
+function drawGnomeOrnament(ctx: CanvasRenderingContext2D, localLight: number): void {
+  ctx.save();
+
+  // Golden hanging thread
+  ctx.strokeStyle = 'rgba(235, 205, 128, 0.82)';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(0, -18);
+  ctx.lineTo(-0.8, -14.2);
+  ctx.stroke();
+
+  // Soft drop shadow against the spruce needles
+  ctx.fillStyle = 'rgba(4, 14, 9, 0.38)';
+  ctx.beginPath();
+  ctx.ellipse(1.2, 6.2, 8.2, 7.6, 0, 0, Math.PI * 2);
+  ctx.ellipse(0.6, -4.5, 5.4, 8.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Cute dark burgundy boots peeking out underneath
+  ctx.fillStyle = '#531015';
+  for (const dir of [-1, 1]) {
+    ctx.beginPath();
+    ctx.ellipse(dir * 3.9, 12.1, 2.7, 1.45, dir * 0.12, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Red sleeves, white cuffs & little peach hands
+  for (const dir of [-1, 1]) {
+    // Sleeve
+    ctx.fillStyle = '#c81220';
+    ctx.beginPath();
+    ctx.moveTo(dir * 4.8, 3.2);
+    ctx.lineTo(dir * 8.2, 7.5);
+    ctx.lineTo(dir * 6.4, 9.2);
+    ctx.lineTo(dir * 4.2, 6.6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Peach hand
+    ctx.fillStyle = '#f4bf9c';
+    ctx.beginPath();
+    ctx.arc(dir * 7.8, 8.8, 1.45, 0, Math.PI * 2);
+    ctx.fill();
+
+    // White fluffy cuff
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(dir * 7.3, 8.0, 1.55, 0.95, dir * -0.75, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Round festive red coat body
+  const coatGrad = ctx.createRadialGradient(-2, 4.5, 1, 0, 6.6, 7.8);
+  coatGrad.addColorStop(0, '#e51d2d');
+  coatGrad.addColorStop(0.75, '#c61220');
+  coatGrad.addColorStop(1, '#980b16');
+  ctx.fillStyle = coatGrad;
+  ctx.beginPath();
+  ctx.ellipse(0, 6.6, 6.6, 5.9, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Fluffy snow-white jagged beard cascading over the coat
+  const beardShadow = localLight > 0.28 ? '#ece6dc' : '#dde5ef';
+  ctx.fillStyle = beardShadow;
+  ctx.beginPath();
+  ctx.moveTo(-5.8, 0.8);
+  ctx.quadraticCurveTo(-6.8, 5.8, -4.6, 10.2);
+  ctx.lineTo(-3.4, 8.8);
+  ctx.lineTo(-2.5, 11.8);
+  ctx.lineTo(-1.2, 10.3);
+  ctx.lineTo(0, 13.4);
+  ctx.lineTo(1.2, 10.3);
+  ctx.lineTo(2.5, 11.8);
+  ctx.lineTo(3.4, 8.8);
+  ctx.lineTo(4.6, 10.2);
+  ctx.quadraticCurveTo(6.8, 5.8, 5.8, 0.8);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(-5.4, 0.6);
+  ctx.quadraticCurveTo(-6.1, 4.8, -4.3, 8.9);
+  ctx.lineTo(-3.0, 7.6);
+  ctx.lineTo(-2.1, 10.4);
+  ctx.lineTo(-1.0, 9.0);
+  ctx.lineTo(0, 12.1);
+  ctx.lineTo(1.0, 9.0);
+  ctx.lineTo(2.1, 10.4);
+  ctx.lineTo(3.0, 7.6);
+  ctx.lineTo(4.3, 8.9);
+  ctx.quadraticCurveTo(6.1, 4.8, 5.4, 0.6);
+  ctx.closePath();
+  ctx.fill();
+
+  // Round peach button nose right below the hat brim
+  const noseGrad = ctx.createRadialGradient(-0.6, 0.7, 0.3, 0, 1.3, 2.4);
+  noseGrad.addColorStop(0, '#ffd8bc');
+  noseGrad.addColorStop(0.75, '#f2b893');
+  noseGrad.addColorStop(1, '#dd9870');
+  ctx.fillStyle = noseGrad;
+  ctx.beginPath();
+  ctx.ellipse(0, 1.25, 2.25, 1.85, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Tall pointed Scandinavian red hat with playful curled spiral tip
+  const hatGrad = ctx.createLinearGradient(-5, -15, 6, 2);
+  hatGrad.addColorStop(0, '#ec2232');
+  hatGrad.addColorStop(0.65, '#d11423');
+  hatGrad.addColorStop(1, '#a50c18');
+  ctx.fillStyle = hatGrad;
+  ctx.beginPath();
+  // Brim left -> up left side -> curled swirl at top -> down right side -> brim right
+  ctx.moveTo(-7.5, 1.5);
+  ctx.quadraticCurveTo(-5.6, -1.6, -5.0, -5.8);
+  ctx.quadraticCurveTo(-4.6, -10.2, -1.2, -12.4);
+  ctx.bezierCurveTo(0.2, -13.4, -0.5, -14.8, -1.8, -14.8);
+  ctx.bezierCurveTo(-3.1, -14.8, -3.5, -13.5, -2.5, -12.9);
+  ctx.bezierCurveTo(-1.8, -12.5, -1.2, -13.1, -1.6, -13.6);
+  ctx.bezierCurveTo(-1.0, -13.8, -1.2, -12.3, -2.8, -12.1);
+  ctx.bezierCurveTo(-4.8, -12.0, -5.3, -14.9, -3.4, -16.1);
+  ctx.bezierCurveTo(-0.8, -17.7, 2.9, -15.4, 3.6, -11.4);
+  ctx.quadraticCurveTo(4.6, -5.8, 5.4, -1.8);
+  ctx.quadraticCurveTo(6.2, 0.2, 7.5, 1.5);
+  ctx.quadraticCurveTo(5.6, 2.4, 3.4, 1.4);
+  ctx.quadraticCurveTo(0, 0.1, -3.4, 1.4);
+  ctx.quadraticCurveTo(-5.6, 2.4, -7.5, 1.5);
+  ctx.closePath();
+  ctx.fill();
+
+  // Subtle folded brim shadow & crease accents
+  ctx.strokeStyle = 'rgba(110, 6, 14, 0.45)';
+  ctx.lineWidth = 0.85;
+  ctx.beginPath();
+  ctx.moveTo(-6.2, 1.1);
+  ctx.quadraticCurveTo(0, -0.6, 6.2, 1.1);
+  ctx.moveTo(-4.2, -5.2);
+  ctx.lineTo(-1.6, -4.4);
+  ctx.moveTo(4.2, -3.0);
+  ctx.lineTo(1.5, -2.4);
+  ctx.stroke();
+
+  // Crisp white snowflakes printed on the red hat
+  drawTinySnowflake(ctx, -2.4, -2.4, 1.55);
+  drawTinySnowflake(ctx, 2.2, -6.2, 1.4);
+  drawTinySnowflake(ctx, -0.9, -9.6, 1.3);
+  drawTinySnowflake(ctx, 1.3, -12.5, 1.05);
+
+  ctx.restore();
+}
+
 function drawBowOrnament(
   ctx: CanvasRenderingContext2D,
   orn: PlacedOrnament,
@@ -2924,6 +3672,371 @@ function drawBowOrnament(
   ctx.roundRect(-3.4, -3.2, 6.8, 6.4, 2.5);
   ctx.fill();
   ctx.stroke();
+}
+
+/** Faceted classic metallic Christmas star (gold or silver) hanging from a fine gold thread */
+function drawStarOrnament(
+  ctx: CanvasRenderingContext2D,
+  orn: PlacedOrnament,
+  localLight: number
+): void {
+  ctx.save();
+
+  const isSilver = orn.color === '#e8eef6';
+
+  // Fine gold hanging thread & small eyelet ring
+  ctx.strokeStyle = 'rgba(235, 205, 128, 0.85)';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(0, -15);
+  ctx.lineTo(0, -10.8);
+  ctx.stroke();
+
+  ctx.strokeStyle = isSilver ? '#d8e2ef' : '#f2cf74';
+  ctx.lineWidth = 1.05;
+  ctx.beginPath();
+  ctx.arc(0, -10.2, 1.5, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const outerR = 11.2;
+  const innerR = 4.7;
+  const pts: Array<[number, number]> = [];
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const angle = -Math.PI / 2 + (i * Math.PI) / 5;
+    pts.push([Math.cos(angle) * r, Math.sin(angle) * r + 1.2]);
+  }
+
+  // Soft drop shadow
+  ctx.fillStyle = 'rgba(4, 14, 9, 0.38)';
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0] + 1.2, pts[0][1] + 2.0);
+  for (let i = 1; i < pts.length; i++) {
+    ctx.lineTo(pts[i][0] + 1.2, pts[i][1] + 2.0);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  // Alternating faceted 3D triangles from center to vertices
+  const lightFacet = isSilver ? '#ffffff' : '#fff3be';
+  const midFacet = isSilver ? '#d7e2f0' : '#ebc055';
+  const darkFacet = isSilver ? '#97abc2' : '#b77f1d';
+  const cx = 0;
+  const cy = 1.2;
+
+  for (let i = 0; i < 10; i++) {
+    const p1 = pts[i];
+    const p2 = pts[(i + 1) % 10];
+    ctx.fillStyle = i % 2 === 0 ? (i === 0 || i === 8 ? lightFacet : midFacet) : darkFacet;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(p1[0], p1[1]);
+    ctx.lineTo(p2[0], p2[1]);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Crisp metallic outer rim
+  ctx.strokeStyle = isSilver ? '#eef5ff' : '#ffe69a';
+  ctx.lineWidth = 0.85;
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) {
+    ctx.lineTo(pts[i][0], pts[i][1]);
+  }
+  ctx.closePath();
+  ctx.stroke();
+
+  // Center glint catching candlelight
+  const glintAlpha = Math.min(1, 0.55 + localLight * 0.45);
+  ctx.fillStyle = `rgba(255, 255, 245, ${glintAlpha.toFixed(3)})`;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 1.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (localLight > 0.15) {
+    ctx.strokeStyle = `rgba(255, 250, 224, ${(localLight * 0.72).toFixed(3)})`;
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(cx - 4.2, cy);
+    ctx.lineTo(cx + 4.2, cy);
+    ctx.moveTo(cx, cy - 4.2);
+    ctx.lineTo(cx, cy + 4.2);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+/** Classic polished golden Christmas bell with swinging clapper & mini crimson bow */
+function drawBellOrnament(ctx: CanvasRenderingContext2D, localLight: number): void {
+  ctx.save();
+
+  // Fine gold hanging thread
+  ctx.strokeStyle = 'rgba(235, 205, 128, 0.85)';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(0, -16);
+  ctx.lineTo(0, -11.5);
+  ctx.stroke();
+
+  // Soft drop shadow
+  ctx.fillStyle = 'rgba(4, 14, 9, 0.38)';
+  ctx.beginPath();
+  ctx.ellipse(1.3, 2.0, 9.2, 10.6, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Brass crown loop
+  ctx.strokeStyle = '#e7be58';
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.arc(0, -10.2, 2.0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Dark underside hollow of the bell
+  ctx.fillStyle = '#4e2e07';
+  ctx.beginPath();
+  ctx.ellipse(0, 7.6, 8.8, 2.6, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Golden clapper peeking out the bottom
+  const clapperGrad = ctx.createRadialGradient(-0.7, 8.6, 0.4, 0, 9.5, 2.6);
+  clapperGrad.addColorStop(0, '#fff4be');
+  clapperGrad.addColorStop(0.6, '#e2b03f');
+  clapperGrad.addColorStop(1, '#8c5c10');
+  ctx.fillStyle = clapperGrad;
+  ctx.beginPath();
+  ctx.arc(0, 9.5, 2.35, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Sculpted golden bell body
+  const bellGrad = ctx.createLinearGradient(-9.5, -6, 9.5, 6);
+  bellGrad.addColorStop(0, '#9c6814');
+  bellGrad.addColorStop(0.24, '#f3ca60');
+  bellGrad.addColorStop(0.42, '#fff5c8');
+  bellGrad.addColorStop(0.66, '#dfab3c');
+  bellGrad.addColorStop(1, '#8c5a10');
+  ctx.fillStyle = bellGrad;
+  ctx.strokeStyle = '#6e450a';
+  ctx.lineWidth = 0.75;
+  ctx.beginPath();
+  ctx.moveTo(0, -8.8);
+  ctx.bezierCurveTo(5.6, -8.8, 6.2, -2.5, 7.4, 2.6);
+  ctx.quadraticCurveTo(8.4, 5.8, 9.8, 7.3);
+  ctx.quadraticCurveTo(0, 9.8, -9.8, 7.3);
+  ctx.quadraticCurveTo(-8.4, 5.8, -7.4, 2.6);
+  ctx.bezierCurveTo(-6.2, -2.5, -5.6, -8.8, 0, -8.8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Decorative embossed rim bands near bell skirt
+  ctx.strokeStyle = `rgba(255, 244, 200, ${(0.55 + localLight * 0.3).toFixed(3)})`;
+  ctx.lineWidth = 0.95;
+  ctx.beginPath();
+  ctx.moveTo(-7.6, 4.4);
+  ctx.quadraticCurveTo(0, 6.5, 7.6, 4.4);
+  ctx.stroke();
+
+  // Crisp glossy vertical sheen along left side of bell
+  ctx.fillStyle = `rgba(255, 252, 234, ${(0.52 + localLight * 0.32).toFixed(3)})`;
+  ctx.beginPath();
+  ctx.moveTo(-3.2, -6.6);
+  ctx.quadraticCurveTo(-4.8, -0.5, -6.2, 5.2);
+  ctx.lineTo(-4.4, 5.5);
+  ctx.quadraticCurveTo(-3.1, -0.4, -1.9, -6.4);
+  ctx.closePath();
+  ctx.fill();
+
+  // Mini classic festive crimson ribbon bow tied at the top of the bell
+  for (const dir of [-1, 1]) {
+    ctx.fillStyle = '#cf1e31';
+    ctx.strokeStyle = '#f2cf74';
+    ctx.lineWidth = 0.55;
+    ctx.beginPath();
+    ctx.moveTo(0, -8.6);
+    ctx.bezierCurveTo(dir * 2.5, -12.4, dir * 6.5, -11.4, dir * 5.6, -8.4);
+    ctx.bezierCurveTo(dir * 4.8, -6.6, dir * 1.8, -7.2, 0, -8.1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#a81424';
+  ctx.beginPath();
+  ctx.arc(0, -8.4, 1.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+/** Glossy festive crimson Christmas heart with fine gold trim & hanging thread */
+function drawHeartOrnament(
+  ctx: CanvasRenderingContext2D,
+  orn: PlacedOrnament,
+  localLight: number
+): void {
+  ctx.save();
+
+  // Fine gold hanging thread + mini metallic cap
+  ctx.strokeStyle = 'rgba(235, 205, 128, 0.85)';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(0, -15.5);
+  ctx.lineTo(0, -9.2);
+  ctx.stroke();
+
+  ctx.fillStyle = '#e7be5a';
+  ctx.beginPath();
+  ctx.roundRect(-2.1, -9.8, 4.2, 2.7, 0.8);
+  ctx.fill();
+
+  const traceHeart = (ox: number, oy: number) => {
+    ctx.beginPath();
+    ctx.moveTo(ox, oy - 5.8);
+    ctx.bezierCurveTo(ox + 3.2, oy - 11.4, ox + 11.4, oy - 8.8, ox + 10.2, oy - 1.4);
+    ctx.bezierCurveTo(ox + 9.2, oy + 4.4, ox + 3.6, oy + 7.8, ox, oy + 10.6);
+    ctx.bezierCurveTo(ox - 3.6, oy + 7.8, ox - 9.2, oy + 4.4, ox - 10.2, oy - 1.4);
+    ctx.bezierCurveTo(ox - 11.4, oy - 8.8, ox - 3.2, oy - 11.4, ox, oy - 5.8);
+    ctx.closePath();
+  };
+
+  // Soft drop shadow
+  ctx.fillStyle = 'rgba(4, 14, 9, 0.38)';
+  traceHeart(1.2, 2.0);
+  ctx.fill();
+
+  // Rich glossy crimson glass shading
+  const main = orn.color || '#cf1e31';
+  const heartGrad = ctx.createRadialGradient(-3.6, -4.4, 1.0, 0, 0, 12.6);
+  heartGrad.addColorStop(0, '#ff8e99');
+  heartGrad.addColorStop(0.26, '#e6293d');
+  heartGrad.addColorStop(0.72, main);
+  heartGrad.addColorStop(1, '#6c0916');
+  ctx.fillStyle = heartGrad;
+  traceHeart(0, 0);
+  ctx.fill();
+
+  // Warm candlelight bounce on lower-right curve
+  if (localLight > 0.08) {
+    ctx.save();
+    traceHeart(0, 0);
+    ctx.clip();
+    const bounce = ctx.createRadialGradient(4.5, 3.8, 0.5, 4.5, 3.8, 7.5);
+    bounce.addColorStop(0, `rgba(255, 226, 150, ${(localLight * 0.5).toFixed(3)})`);
+    bounce.addColorStop(1, 'rgba(255, 210, 120, 0)');
+    ctx.fillStyle = bounce;
+    ctx.fillRect(-12, -12, 24, 24);
+    ctx.restore();
+  }
+
+  // Fine classic golden filigree border
+  ctx.strokeStyle = orn.accentColor || '#f2cf74';
+  ctx.lineWidth = 1.05;
+  traceHeart(0, 0);
+  ctx.stroke();
+
+  // Crisp glossy curved highlight on upper-left lobe
+  ctx.fillStyle = 'rgba(255, 250, 248, 0.78)';
+  ctx.beginPath();
+  ctx.ellipse(-4.4, -4.2, 2.7, 1.45, -0.58, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+  ctx.beginPath();
+  ctx.arc(-6.4, -1.5, 0.85, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+/** Classic glazed red-and-white peppermint candy cane hanging from a fine gold thread */
+function drawCandyCaneOrnament(ctx: CanvasRenderingContext2D, localLight: number): void {
+  ctx.save();
+
+  // Fine gold hanging thread attached at the top crook
+  ctx.strokeStyle = 'rgba(235, 205, 128, 0.85)';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(0, -16);
+  ctx.lineTo(1.2, -11.4);
+  ctx.stroke();
+
+  const traceCaneCenterline = (ox: number, oy: number) => {
+    ctx.beginPath();
+    ctx.moveTo(ox + 5.6, oy - 4.2);
+    ctx.bezierCurveTo(ox + 6.2, oy - 11.4, ox - 3.6, oy - 12.2, ox - 3.8, oy - 4.6);
+    ctx.lineTo(ox - 3.8, oy + 11.2);
+  };
+
+  // Soft drop shadow
+  ctx.strokeStyle = 'rgba(4, 14, 9, 0.38)';
+  ctx.lineWidth = 5.4;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  traceCaneCenterline(1.3, 2.0);
+  ctx.stroke();
+
+  // Crisp white peppermint body
+  ctx.strokeStyle = '#fffaf3';
+  ctx.lineWidth = 5.1;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  traceCaneCenterline(0, 0);
+  ctx.stroke();
+
+  // Red candy-cane stripes clipped cleanly to the cane silhouette via source-atop on a tiny offscreen?
+  // Even faster & zero allocations: draw precise angled crimson bands along the shaft and crook!
+  ctx.save();
+  ctx.strokeStyle = '#d81b2c';
+  ctx.lineWidth = 2.4;
+  ctx.lineCap = 'butt';
+
+  // Diagonal stripes along the vertical stem
+  const stemStripeYs = [-3.6, 0.6, 4.8, 9.0];
+  for (const sy of stemStripeYs) {
+    ctx.beginPath();
+    ctx.moveTo(-6.1, sy + 1.15);
+    ctx.lineTo(-1.5, sy - 1.15);
+    ctx.stroke();
+  }
+
+  // Stripes curving around the top hook
+  const hookStripes: Array<[number, number, number, number]> = [
+    [-5.7, -7.2, -1.6, -5.8],
+    [-2.5, -10.8, -0.4, -7.0],
+    [2.1, -10.9, 1.3, -6.8],
+    [6.1, -7.9, 3.3, -5.7],
+  ];
+  for (const [x1, y1, x2, y2] of hookStripes) {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Glossy specular highlight curving along the peppermint candy cane
+  ctx.strokeStyle = `rgba(255, 255, 255, ${(0.52 + localLight * 0.25).toFixed(3)})`;
+  ctx.lineWidth = 1.25;
+  ctx.lineCap = 'round';
+  traceCaneCenterline(-1.1, -0.7);
+  ctx.stroke();
+
+  // Tiny festive gold-and-red collar tie on the neck of the candy cane
+  ctx.strokeStyle = '#f0cb6e';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(-6.3, -2.0);
+  ctx.lineTo(-1.3, -2.0);
+  ctx.stroke();
+
+  ctx.fillStyle = '#cf1e31';
+  ctx.beginPath();
+  ctx.ellipse(-7.1, -1.3, 1.6, 0.9, -0.45, 0, Math.PI * 2);
+  ctx.ellipse(-0.5, -1.3, 1.6, 0.9, 0.45, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
 }
 
 function drawAllGifts(

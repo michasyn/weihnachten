@@ -1,16 +1,40 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Maximize, Minimize, Music, Music2, Music4, Sparkles } from 'lucide-react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Maximize, Minimize, Sparkles } from 'lucide-react';
 import { MusicPlaybackState, soundEngine } from './audio/soundEngine';
-import { BACKGROUND_MUSIC_TRACKS, getSenderNameFromUrl } from './greetingConfig';
+import { APP_VERSION, BACKGROUND_MUSIC_TRACKS, getSenderNameFromUrl } from './greetingConfig';
 import { AppMenu } from './components/AppMenu';
 import { DecorationBar } from './components/DecorationBar';
-import { FestiveBanner } from './components/FestiveBanner';
-import { GreetingLetterModal } from './components/GreetingLetterModal';
-import { InstallHomeScreenModal } from './components/InstallHomeScreenModal';
-import { ShareGreetingModal } from './components/ShareGreetingModal';
-import { SupportModal } from './components/SupportModal';
+import { MusicPlayerControl } from './components/MusicPlayerControl';
 import { WelcomeOverlay } from './components/WelcomeOverlay';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import { useVersionCheck } from './hooks/useVersionCheck';
+
+const FestiveBanner = lazy(() =>
+  import('./components/FestiveBanner').then((m) => ({ default: m.FestiveBanner }))
+);
+const GreetingLetterModal = lazy(() =>
+  import('./components/GreetingLetterModal').then((m) => ({ default: m.GreetingLetterModal }))
+);
+const InstallHomeScreenModal = lazy(() =>
+  import('./components/InstallHomeScreenModal').then((m) => ({
+    default: m.InstallHomeScreenModal,
+  }))
+);
+const ShareGreetingModal = lazy(() =>
+  import('./components/ShareGreetingModal').then((m) => ({ default: m.ShareGreetingModal }))
+);
+const SupportModal = lazy(() =>
+  import('./components/SupportModal').then((m) => ({ default: m.SupportModal }))
+);
+const SecretsModal = lazy(() =>
+  import('./components/SecretsModal').then((m) => ({ default: m.SecretsModal }))
+);
+const UpdateAvailableBanner = lazy(() =>
+  import('./components/UpdateNotification').then((m) => ({ default: m.UpdateAvailableBanner }))
+);
+const AppUpdatingOverlay = lazy(() =>
+  import('./components/UpdateNotification').then((m) => ({ default: m.AppUpdatingOverlay }))
+);
 import {
   clientToStage,
   computeStageTransform,
@@ -21,6 +45,7 @@ import {
   getMoonScreenMetrics,
   isFireRescueSequenceActive,
   isResetAnimationActive,
+  isTreeLockedForDecorating,
   isWavingSantaActive,
   renderChristmasScene,
   RendererAmbientState,
@@ -47,13 +72,13 @@ import { resolveTreeDecorationPoint } from './scene/realisticTreeCache';
 import {
   BAUBLE_PALETTES,
   clampGiftPosition,
+  CONCRETE_NATURE_VARIANTS,
   createInitialCandles,
   GIFT_STYLES,
   isInGiftZone,
   SPECIAL_GIFT,
   STAR_POS,
 } from './scene/treeData';
-import { SecretsModal } from './components/SecretsModal';
 import { buildMagicTreeDecorations } from './scene/magicTreePresets';
 import {
   CHRISTMAS_SECRETS,
@@ -64,7 +89,10 @@ import {
 import { useI18n } from './i18n';
 import {
   BaublePaletteId,
+  BowVariant,
+  ConcreteNatureVariant,
   DecorationTool,
+  FigureVariant,
   GarlandStyle,
   NatureVariant,
   PlacedGift,
@@ -135,6 +163,7 @@ export default function App() {
   const [secretsModalOpen, setSecretsModalOpen] = useState(false);
   const [supportModalOpen, setSupportModalOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [musicMenuOpen, setMusicMenuOpen] = useState(false);
   const [discoveredSecrets, setDiscoveredSecrets] = useState<SecretId[]>(() =>
     loadDiscoveredSecrets()
   );
@@ -145,8 +174,11 @@ export default function App() {
     isAndroid,
     install: promptNativeInstall,
   } = usePWAInstall();
+  const { availableVersion, dismissUpdate } = useVersionCheck(APP_VERSION);
   const [isExporting, setIsExporting] = useState(false);
   const [isUpdatingApp, setIsUpdatingApp] = useState(false);
+  const [decorationsLocked, setDecorationsLocked] = useState(false);
+  const decorationsLockedRef = useRef(false);
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(() =>
     Boolean(getNativeFullscreenElement())
   );
@@ -159,7 +191,9 @@ export default function App() {
 
   const [activeTool, setActiveTool] = useState<DecorationTool>(null);
   const [baublePalette, setBaublePalette] = useState<BaublePaletteId>('mix');
-  const [natureVariant, setNatureVariant] = useState<NatureVariant>('pinecone');
+  const [natureVariant, setNatureVariant] = useState<NatureVariant>('mix');
+  const [figureVariant, setFigureVariant] = useState<FigureVariant>('angel');
+  const [bowVariant, setBowVariant] = useState<BowVariant>('bow');
   const [scene, setScene] = useState<SceneState>(createInitialScene);
 
   // Mirror latest scene & UI state into refs for zero-overhead Canvas & shake callbacks
@@ -527,6 +561,14 @@ export default function App() {
       if (fireEvents.snowballSplats > 0) {
         soundEngine.playSnowballSplat();
       }
+      const nextDecorationsLocked = isTreeLockedForDecorating(ambient);
+      if (nextDecorationsLocked !== decorationsLockedRef.current) {
+        decorationsLockedRef.current = nextDecorationsLocked;
+        setDecorationsLocked(nextDecorationsLocked);
+        if (nextDecorationsLocked) {
+          setActiveTool(null);
+        }
+      }
       renderChristmasScene(
         ctx,
         sceneRef.current,
@@ -671,7 +713,7 @@ export default function App() {
   const handleSelectMusicTrack = useCallback(
     (trackIndex: number) => {
       const nextState = soundEngine.selectTrack(trackIndex);
-      const track = BACKGROUND_MUSIC_TRACKS[trackIndex];
+      const track = BACKGROUND_MUSIC_TRACKS[nextState.activeTrackIndex];
       if (nextState.isPlaying && track) {
         showToast(track.label);
       } else {
@@ -681,10 +723,39 @@ export default function App() {
     [showToast]
   );
 
+  const handleToggleMusicPlayback = useCallback(() => {
+    const nextState = soundEngine.toggleMusicPlayback();
+    const track = BACKGROUND_MUSIC_TRACKS[nextState.activeTrackIndex];
+    if (nextState.isPlaying && track) {
+      showToast(track.label);
+    } else {
+      showToast(tRef.current.toasts.musicPaused);
+    }
+  }, [showToast]);
+
+  const handlePreviousMusicTrack = useCallback(() => {
+    const nextState = soundEngine.previousTrack();
+    const track = BACKGROUND_MUSIC_TRACKS[nextState.activeTrackIndex];
+    if (track) {
+      showToast(track.label);
+    }
+  }, [showToast]);
+
+  const handleNextMusicTrack = useCallback(() => {
+    const nextState = soundEngine.nextTrack();
+    const track = BACKGROUND_MUSIC_TRACKS[nextState.activeTrackIndex];
+    if (track) {
+      showToast(track.label);
+    }
+  }, [showToast]);
+
   const handleCycleGarland = useCallback(() => {
+    if (ambientRef.current && isTreeLockedForDecorating(ambientRef.current)) {
+      return;
+    }
     const now = performance.now();
     const prevStyle = sceneRef.current.garlandStyle;
-    const nextStyle = ((prevStyle + 1) % 4) as GarlandStyle;
+    const nextStyle = ((prevStyle + 1) % 5) as GarlandStyle;
 
     setScene((prev) => ({
       ...prev,
@@ -699,13 +770,20 @@ export default function App() {
     }
 
     if (nextStyle > 0 && ambientRef.current) {
-      spawnSparkles(ambientRef.current, 200, 315, 10, now, '#ffe9a8');
+      spawnSparkles(
+        ambientRef.current,
+        200,
+        315,
+        10,
+        now,
+        nextStyle === 4 ? '#ffb8c2' : '#ffe9a8'
+      );
     }
   }, [discoverSecret]);
 
   const handleMagicTree = useCallback(() => {
     const ambient = ambientRef.current;
-    if (ambient && (isResetAnimationActive(ambient) || isFireRescueSequenceActive(ambient))) {
+    if (ambient && isTreeLockedForDecorating(ambient)) {
       return;
     }
 
@@ -760,10 +838,10 @@ export default function App() {
     soundEngine.stopGrandAngelChoir(450);
     soundEngine.playTreeShake(hadOrnamentsOrGarland);
     if (hasBulldozer) {
+      decorationsLockedRef.current = true;
+      setDecorationsLocked(true);
+      setActiveTool(null);
       soundEngine.playBulldozerDrive(delaySec, driveDurationSec);
-    }
-
-    if (hasBulldozer) {
       discoverSecret('shake-bulldozer');
     }
 
@@ -801,6 +879,7 @@ export default function App() {
   }, [discoverSecret, showToast]);
 
   const handleTrashReset = useCallback(() => {
+    if (ambientRef.current && isTreeLockedForDecorating(ambientRef.current)) return;
     if (!hasAnyResettableItems(sceneRef.current)) return;
     soundEngine.playWoodReject();
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -1081,6 +1160,11 @@ export default function App() {
         }
       }
 
+      // While the tree is burning/charred/restoring or the bulldozer is clearing, block tree & gift interactions
+      if (ambientRef.current && isTreeLockedForDecorating(ambientRef.current)) {
+        return;
+      }
+
       // 2. Priority: Treetop Star
       const starDist = Math.hypot(x - STAR_POS.x, y - STAR_POS.y);
       if (starDist <= STAR_POS.hitRadius) {
@@ -1138,6 +1222,9 @@ export default function App() {
           ) {
             candleLightTimestampsRef.current = [];
             if (startTreeFireRescue(ambientRef.current, transformRef.current, now)) {
+              decorationsLockedRef.current = true;
+              setDecorationsLocked(true);
+              setActiveTool(null);
               discoverSecret('tree-fire');
               soundEngine.stopGrandAngelChoir(380);
               soundEngine.playTreeFireIgnite();
@@ -1214,16 +1301,22 @@ export default function App() {
           }
           soundEngine.playBaublePlace();
         } else if (activeTool === 'nature') {
-          kind = natureVariant;
-          if (kind === 'berries') {
+          const pickedNature: ConcreteNatureVariant =
+            natureVariant === 'mix'
+              ? CONCRETE_NATURE_VARIANTS[
+                  Math.floor(Math.random() * CONCRETE_NATURE_VARIANTS.length)
+                ]
+              : natureVariant;
+          kind = pickedNature;
+          if (pickedNature === 'berries') {
             color = '#df1d2b';
             accentColor = '#fff4ee';
             tilt = (Math.random() - 0.5) * 0.44;
-          } else if (kind === 'apple') {
+          } else if (pickedNature === 'apple') {
             color = '#cf1e2c';
             accentColor = '#2f7a3f';
             tilt = (Math.random() - 0.5) * 0.22;
-          } else if (kind === 'acorn') {
+          } else if (pickedNature === 'acorn') {
             color = '#a3622b';
             accentColor = '#55331d';
             tilt = (Math.random() - 0.5) * 0.36;
@@ -1232,29 +1325,72 @@ export default function App() {
             accentColor = '#c6986d';
             tilt = (Math.random() - 0.5) * 0.4;
           }
-          soundEngine.playNaturePlace(kind);
+          soundEngine.playNaturePlace(pickedNature);
         } else if (activeTool === 'angel') {
-          color = '#f8f0dc';
-          accentColor = '#e9c367';
-          const existingAngels = currentScene.ornaments.reduce(
-            (acc, o) => acc + (o.kind === 'angel' ? 1 : 0),
-            0
-          );
-          if (existingAngels === 2 && !angelChoirSecretRef.current) {
-            soundEngine.playGrandAngelChoir();
+          kind = figureVariant;
+          if (figureVariant === 'angel') {
+            color = '#f8f0dc';
+            accentColor = '#e9c367';
+            const existingAngels = currentScene.ornaments.reduce(
+              (acc, o) => acc + (o.kind === 'angel' ? 1 : 0),
+              0
+            );
+            if (existingAngels === 2 && !angelChoirSecretRef.current) {
+              soundEngine.playGrandAngelChoir();
+            } else {
+              soundEngine.playAngelPlace();
+            }
+          } else if (figureVariant === 'snowman') {
+            color = '#f4f9fc';
+            accentColor = '#e62336';
+            tilt = (Math.random() - 0.5) * 0.14;
+            soundEngine.playFigurePlace('snowman');
+          } else if (figureVariant === 'bear') {
+            color = '#b57537';
+            accentColor = '#f3cd92';
+            tilt = (Math.random() - 0.5) * 0.16;
+            soundEngine.playFigurePlace('bear');
           } else {
-            soundEngine.playAngelPlace();
+            color = '#d11423';
+            accentColor = '#ffffff';
+            tilt = (Math.random() - 0.5) * 0.16;
+            soundEngine.playFigurePlace('gnome');
           }
         } else if (activeTool === 'bow') {
-          const bowPalette = [
-            { main: '#bd2235', accent: '#f0cb70' },
-            { main: '#9b1c2c', accent: '#f3d88b' },
-            { main: '#c98e2b', accent: '#fff0be' },
-          ];
-          const chosen = bowPalette[Math.floor(Math.random() * bowPalette.length)];
-          color = chosen.main;
-          accentColor = chosen.accent;
-          soundEngine.playBowPlace();
+          kind = bowVariant;
+          if (bowVariant === 'bow') {
+            const bowPalette = [
+              { main: '#bd2235', accent: '#f0cb70' },
+              { main: '#9b1c2c', accent: '#f3d88b' },
+              { main: '#c98e2b', accent: '#fff0be' },
+            ];
+            const chosen = bowPalette[Math.floor(Math.random() * bowPalette.length)];
+            color = chosen.main;
+            accentColor = chosen.accent;
+            soundEngine.playBowPlace();
+          } else if (bowVariant === 'star') {
+            // Classic festive gold & occasional shimmering silver
+            const isSilver = Math.random() < 0.32;
+            color = isSilver ? '#e8eef6' : '#f4cf6a';
+            accentColor = isSilver ? '#ffffff' : '#fff2be';
+            tilt = (Math.random() - 0.5) * 0.24;
+            soundEngine.playCharmPlace('star');
+          } else if (bowVariant === 'bell') {
+            color = '#f2c75a';
+            accentColor = '#cf1e31';
+            tilt = (Math.random() - 0.5) * 0.18;
+            soundEngine.playCharmPlace('bell');
+          } else if (bowVariant === 'heart') {
+            color = '#cf1e31';
+            accentColor = '#f2cf74';
+            tilt = (Math.random() - 0.5) * 0.18;
+            soundEngine.playCharmPlace('heart');
+          } else {
+            color = '#d81b2c';
+            accentColor = '#fffaf3';
+            tilt = (Math.random() - 0.5) * 0.28;
+            soundEngine.playCharmPlace('candycane');
+          }
         }
 
         const newOrnament: PlacedOrnament = {
@@ -1277,7 +1413,7 @@ export default function App() {
         }));
 
         if (ambientRef.current) {
-          const sparkleOffsetY = activeTool === 'bow' ? 0 : 14;
+          const sparkleOffsetY = kind === 'bow' ? 0 : 14;
           spawnSparkles(ambientRef.current, placeX, placeY + sparkleOffsetY, 6, now, '#fff1bd');
         }
         return;
@@ -1335,6 +1471,8 @@ export default function App() {
       activeTool,
       baublePalette,
       natureVariant,
+      figureVariant,
+      bowVariant,
       showToast,
       showFestiveBanner,
       discoverSecret,
@@ -1363,8 +1501,9 @@ export default function App() {
       return;
     }
 
+    setMenuOpen(false);
     setIsUpdatingApp(true);
-    showToast(tRef.current.toasts.updatingApp);
+    const startedAt = performance.now();
 
     try {
       if ('serviceWorker' in navigator) {
@@ -1389,6 +1528,12 @@ export default function App() {
       await fetch(window.location.href, { cache: 'reload' }).catch(() => {});
     } catch {
       // Proceed to reload even if storage APIs are restricted
+    }
+
+    // Ensure the animated update overlay remains visible for 7 seconds before reloading
+    const remainingMs = Math.max(0, 7000 - (performance.now() - startedAt));
+    if (remainingMs > 0) {
+      await new Promise((resolve) => window.setTimeout(resolve, remainingMs));
     }
 
     window.location.reload();
@@ -1461,7 +1606,10 @@ export default function App() {
       {started && !immersiveFallback && (
         <AppMenu
           open={menuOpen}
-          onToggle={() => setMenuOpen((prev) => !prev)}
+          onToggle={() => {
+            setMusicMenuOpen(false);
+            setMenuOpen((prev) => !prev);
+          }}
           onClose={() => setMenuOpen(false)}
           isExporting={isExporting}
           isUpdating={isUpdatingApp}
@@ -1474,13 +1622,20 @@ export default function App() {
         />
       )}
 
-      {/* Top-right floating action controls (Secrets Counter, 3 Music-Note Track Buttons & Fullscreen) */}
+      {/* Top-right floating action controls (Secrets Counter, Compact Music Control & Fullscreen) */}
       {started && (
-        <div className="pointer-events-none fixed top-0 right-0 z-30 flex items-center gap-1.5 sm:gap-2 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))]">
+        <div
+          className={`pointer-events-none fixed top-0 right-0 flex items-center gap-1.5 sm:gap-2 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] ${
+            musicMenuOpen ? 'z-50' : 'z-30'
+          }`}
+        >
           {!immersiveFallback && (
             <button
               type="button"
-              onClick={() => setSecretsModalOpen(true)}
+              onClick={() => {
+                setMusicMenuOpen(false);
+                setSecretsModalOpen(true);
+              }}
               aria-label={t.secrets.buttonAriaLabel(
                 discoveredSecrets.length,
                 CHRISTMAS_SECRETS.length
@@ -1500,48 +1655,29 @@ export default function App() {
           )}
 
           {!immersiveFallback && (
-            <div
-              role="group"
-              aria-label={t.controls.musicGroupAriaLabel}
-              className="pointer-events-auto flex h-11 items-center gap-0.5 rounded-full bg-[#0a172e]/90 border border-[#e7ca80]/30 p-[3px] shadow-md"
-            >
-              {BACKGROUND_MUSIC_TRACKS.map((track, index) => {
-                const isActive = musicState.isPlaying && musicState.activeTrackIndex === index;
-                const NoteIcon = index === 0 ? Music2 : index === 1 ? Music : Music4;
-                const trackActionLabel = isActive
-                  ? t.controls.pauseTrack(track.label)
-                  : t.controls.playTrack(track.label);
-                return (
-                  <button
-                    key={track.id}
-                    type="button"
-                    onClick={() => handleSelectMusicTrack(index)}
-                    aria-pressed={isActive}
-                    aria-label={trackActionLabel}
-                    title={trackActionLabel}
-                    className={`relative flex h-[38px] w-[38px] items-center justify-center rounded-full transition-all duration-200 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
-                      isActive
-                        ? 'bg-[#e7ca80]/26 text-[#fff3ca] ring-1 ring-[#f2d27d]/80 shadow-[0_0_12px_rgba(242,210,125,0.35)]'
-                        : 'text-[#cfd9eb]/78 hover:bg-white/8 hover:text-[#f8f0df]'
-                    }`}
-                  >
-                    <NoteIcon className="h-[17px] w-[17px] -translate-x-[2px] -translate-y-[1px]" />
-                    <span
-                      className={`absolute right-[6px] bottom-[5px] text-[9.5px] font-semibold leading-none tracking-tight ${
-                        isActive ? 'text-[#ffe8a3]' : 'text-[#cfd9eb]/80'
-                      }`}
-                    >
-                      {track.id}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            <MusicPlayerControl
+              tracks={BACKGROUND_MUSIC_TRACKS}
+              activeTrackIndex={musicState.activeTrackIndex}
+              isPlaying={musicState.isPlaying}
+              open={musicMenuOpen}
+              onToggleOpen={() => {
+                setMenuOpen(false);
+                setMusicMenuOpen((prev) => !prev);
+              }}
+              onClose={() => setMusicMenuOpen(false)}
+              onTogglePlayPause={handleToggleMusicPlayback}
+              onSelectTrack={handleSelectMusicTrack}
+              onPreviousTrack={handlePreviousMusicTrack}
+              onNextTrack={handleNextMusicTrack}
+            />
           )}
 
           <button
             type="button"
-            onClick={handleToggleFullscreen}
+            onClick={() => {
+              setMusicMenuOpen(false);
+              void handleToggleFullscreen();
+            }}
             aria-pressed={isFullscreen}
             aria-label={isFullscreen ? t.controls.exitFullscreen : t.controls.enterFullscreen}
             title={isFullscreen ? t.controls.exitFullscreen : t.controls.enterFullscreen}
@@ -1560,8 +1696,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Brief subtle feedback toast (original top position; hidden when menu is open) */}
-      {toastMessage && !menuOpen && (
+      {/* Brief subtle feedback toast (original top position; hidden when menu or song popover is open) */}
+      {toastMessage && !menuOpen && !musicMenuOpen && (
         <div
           role="status"
           aria-live="polite"
@@ -1580,7 +1716,11 @@ export default function App() {
       )}
 
       {/* Centered festive ribbon banner for magical moments */}
-      {festiveBanner && <FestiveBanner key={festiveBanner.id} message={festiveBanner.message} />}
+      {festiveBanner && (
+        <Suspense fallback={null}>
+          <FestiveBanner key={festiveBanner.id} message={festiveBanner.message} />
+        </Suspense>
+      )}
 
       {/* Slim Decoration Toolbar (bottom in portrait, vertical right edge in landscape) */}
       {started && !immersiveFallback && (
@@ -1588,20 +1728,26 @@ export default function App() {
           activeTool={activeTool}
           baublePalette={baublePalette}
           natureVariant={natureVariant}
+          figureVariant={figureVariant}
+          bowVariant={bowVariant}
           garlandStyle={scene.garlandStyle}
           canReset={hasResettableState}
           vertical={isLandscape}
+          disabled={decorationsLocked}
           paused={
             letterOpen ||
             shareModalOpen ||
             installModalOpen ||
             secretsModalOpen ||
             supportModalOpen ||
-            menuOpen
+            menuOpen ||
+            musicMenuOpen
           }
           onSelectTool={setActiveTool}
           onSelectBaublePalette={setBaublePalette}
           onSelectNatureVariant={setNatureVariant}
+          onSelectFigureVariant={setFigureVariant}
+          onSelectBowVariant={setBowVariant}
           onCycleGarland={handleCycleGarland}
           onMagicTree={handleMagicTree}
           onReset={handleTrashReset}
@@ -1612,42 +1758,88 @@ export default function App() {
       {!started && <WelcomeOverlay senderName={senderName} onOpen={handleOpenGreetingCard} />}
 
       {/* Personal Christmas Greeting Letter Overlay */}
-      <GreetingLetterModal
-        open={letterOpen}
-        senderName={senderName}
-        onClose={() => setLetterOpen(false)}
-      />
+      {letterOpen && (
+        <Suspense fallback={null}>
+          <GreetingLetterModal
+            open={letterOpen}
+            senderName={senderName}
+            onClose={() => setLetterOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Forward / Personalize Greeting Link Modal */}
-      <ShareGreetingModal
-        open={shareModalOpen}
-        onClose={() => setShareModalOpen(false)}
-        onNotify={showToast}
-      />
+      {shareModalOpen && (
+        <Suspense fallback={null}>
+          <ShareGreetingModal
+            open={shareModalOpen}
+            onClose={() => setShareModalOpen(false)}
+            onNotify={showToast}
+          />
+        </Suspense>
+      )}
 
       {/* Christmas Secrets Explorer Modal */}
-      <SecretsModal
-        open={secretsModalOpen}
-        discovered={discoveredSecrets}
-        onClose={() => setSecretsModalOpen(false)}
-        onResetSecrets={handleResetSecrets}
-      />
+      {secretsModalOpen && (
+        <Suspense fallback={null}>
+          <SecretsModal
+            open={secretsModalOpen}
+            discovered={discoveredSecrets}
+            onClose={() => setSecretsModalOpen(false)}
+            onResetSecrets={handleResetSecrets}
+          />
+        </Suspense>
+      )}
 
       {/* Add to Home Screen Guide / Install Modal */}
-      <InstallHomeScreenModal
-        open={installModalOpen}
-        isIOS={isIOS}
-        isAndroid={isAndroid}
-        isInstallable={isInstallable}
-        onNativeInstall={handleInstallHomeScreen}
-        onClose={() => setInstallModalOpen(false)}
-      />
+      {installModalOpen && (
+        <Suspense fallback={null}>
+          <InstallHomeScreenModal
+            open={installModalOpen}
+            isIOS={isIOS}
+            isAndroid={isAndroid}
+            isInstallable={isInstallable}
+            onNativeInstall={handleInstallHomeScreen}
+            onClose={() => setInstallModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Developer Thank-You / PayPal Support Modal */}
-      <SupportModal
-        open={supportModalOpen}
-        onClose={() => setSupportModalOpen(false)}
-      />
+      {supportModalOpen && (
+        <Suspense fallback={null}>
+          <SupportModal
+            open={supportModalOpen}
+            onClose={() => setSupportModalOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {/* Automatic New-Version Notification Banner */}
+      {availableVersion &&
+        !isUpdatingApp &&
+        !menuOpen &&
+        !musicMenuOpen &&
+        !letterOpen &&
+        !shareModalOpen &&
+        !installModalOpen &&
+        !secretsModalOpen &&
+        !supportModalOpen && (
+          <Suspense fallback={null}>
+            <UpdateAvailableBanner
+              version={availableVersion}
+              onUpdateNow={handleUpdateApp}
+              onDismiss={dismissUpdate}
+            />
+          </Suspense>
+        )}
+
+      {/* Full-screen Animated Updating Overlay (for both auto-prompt and menu updates) */}
+      {isUpdatingApp && (
+        <Suspense fallback={null}>
+          <AppUpdatingOverlay open={isUpdatingApp} />
+        </Suspense>
+      )}
     </main>
   );
 }

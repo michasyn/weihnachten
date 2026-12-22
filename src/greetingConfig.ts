@@ -8,7 +8,7 @@
 declare const __APP_VERSION__: string | undefined;
 
 export const APP_VERSION =
-  typeof __APP_VERSION__ === 'string' && __APP_VERSION__.length > 0 ? __APP_VERSION__ : '1.9';
+  typeof __APP_VERSION__ === 'string' && __APP_VERSION__.length > 0 ? __APP_VERSION__ : '1.10';
 
 export const GREETING_TITLE = 'Frohe Weihnachten';
 
@@ -63,11 +63,11 @@ export interface BackgroundMusicTrack {
   src: string;
 }
 
-/** Relative Pfade zu den drei Hintergrundmusik-Stücken (GitHub-Pages-kompatibel) */
+/** Relative Pfade zu den Hintergrundmusik-Stücken (GitHub-Pages-kompatibel) */
 export const BACKGROUND_MUSIC_TRACKS: readonly BackgroundMusicTrack[] = [
   {
     id: 1,
-    label: 'Leise rieselt der Schnee - Ambient',
+    label: 'Leise rieselt der Schnee',
     src: './assets/aistudio/christmas-01_a2f3b4a4.mp3',
   },
   {
@@ -77,8 +77,23 @@ export const BACKGROUND_MUSIC_TRACKS: readonly BackgroundMusicTrack[] = [
   },
   {
     id: 3,
-    label: 'Fröhliche Weihnacht - Chillhop',
+    label: 'Fröhliche Weihnacht',
     src: './assets/aistudio/christmas-03_9c7ce399.mp3',
+  },
+  {
+    id: 4,
+    label: 'Morgen kommt...',
+    src: './assets/aistudio/Morgen-Kommt-Der-Weihnachtsmann_96670496.mp3',
+  },
+  {
+    id: 5,
+    label: 'Stille Nacht',
+    src: './assets/aistudio/Sille-Nacht_fe8618f9.mp3',
+  },
+  {
+    id: 6,
+    label: 'Süßer die Glocken',
+    src: './assets/aistudio/Su__er-Die-Glocken_63a02238.mp3',
   },
 ];
 

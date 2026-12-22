@@ -1,5 +1,5 @@
 import { SecretId } from '../secrets';
-import { BaublePaletteId, GarlandStyle, NatureVariant } from '../types';
+import { BaublePaletteId, BowVariant, FigureVariant, GarlandStyle, NatureVariant } from '../types';
 
 export type LanguageCode = 'de' | 'en' | 'es' | 'fr' | 'it' | 'pl' | 'ru';
 export type LanguagePreference = 'auto' | LanguageCode;
@@ -147,18 +147,29 @@ export interface TranslationDictionary {
     resetTree: string;
     baubleStyleAriaLabel: string;
     natureStyleAriaLabel: string;
+    figureStyleAriaLabel: string;
+    bowStyleAriaLabel: string;
     garlandLabels: Record<GarlandStyle, string>;
     baublePalettes: Record<BaublePaletteId, string>;
     natureOptions: Record<NatureVariant, string>;
+    figureOptions: Record<FigureVariant, string>;
+    bowOptions: Record<BowVariant, string>;
   };
   controls: {
     musicGroupAriaLabel: string;
+    musicMenuTitle: string;
+    openMusicMenu: string;
+    closeMusicMenu: string;
+    previousTrack: string;
+    nextTrack: string;
+    pauseMusic: string;
+    playMusic: string;
     pauseTrack: (label: string) => string;
     playTrack: (label: string) => string;
     exitFullscreen: string;
     enterFullscreen: string;
   };
-  magicTreeThemes: readonly [string, string, string, string];
+  magicTreeThemes: readonly [string, string, string, string, string, string];
   shootingStarWishes: readonly [string, string, string, string];
   banners: {
     allLights: string;
@@ -193,5 +204,13 @@ export interface TranslationDictionary {
     photoFileName: string;
     photoSaved: (fileName: string) => string;
     photoError: string;
+  };
+  update: {
+    availableTitle: string;
+    availableSubtitle: (version: string) => string;
+    updateNow: string;
+    later: string;
+    updatingTitle: string;
+    updatingSubtitle: string;
   };
 }

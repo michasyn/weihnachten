@@ -1,11 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { de } from './locales/de';
-import { en } from './locales/en';
-import { es } from './locales/es';
-import { fr } from './locales/fr';
-import { it } from './locales/it';
-import { pl } from './locales/pl';
-import { ru } from './locales/ru';
 import {
   LanguageCode,
   LanguageOption,
@@ -35,14 +29,17 @@ export const LANGUAGE_OPTIONS: readonly LanguageOption[] = [
 const SUPPORTED_LANGUAGE_SET = new Set<string>(LANGUAGE_OPTIONS.map((opt) => opt.code));
 const LANGUAGE_STORAGE_KEY = 'weihnachtsbaum-language-v1';
 
-export const TRANSLATIONS: Record<LanguageCode, TranslationDictionary> = {
+const LOCALE_CACHE: Partial<Record<LanguageCode, TranslationDictionary>> = {
   de,
-  en,
-  es,
-  fr,
-  it,
-  pl,
-  ru,
+};
+
+const LOCALE_LOADERS: Record<Exclude<LanguageCode, 'de'>, () => Promise<TranslationDictionary>> = {
+  en: () => import('./locales/en').then((m) => m.en),
+  es: () => import('./locales/es').then((m) => m.es),
+  fr: () => import('./locales/fr').then((m) => m.fr),
+  it: () => import('./locales/it').then((m) => m.it),
+  pl: () => import('./locales/pl').then((m) => m.pl),
+  ru: () => import('./locales/ru').then((m) => m.ru),
 };
 
 export function detectDeviceLanguage(): LanguageCode {
@@ -121,8 +118,33 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
     saveLanguagePreference(next);
   }, []);
 
+  const [loadedLocaleVersion, setLoadedLocaleVersion] = useState(0);
+
   const lang: LanguageCode = preference === 'auto' ? detectedLang : preference;
-  const t = TRANSLATIONS[lang] ?? TRANSLATIONS.de;
+
+  useEffect(() => {
+    if (lang === 'de' || LOCALE_CACHE[lang]) return;
+    let cancelled = false;
+    LOCALE_LOADERS[lang]()
+      .then((dict) => {
+        LOCALE_CACHE[lang] = dict;
+        if (!cancelled) {
+          setLoadedLocaleVersion((v) => v + 1);
+        }
+      })
+      .catch(() => {
+        // Keep German fallback if locale chunk fails to load
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [lang]);
+
+  const t = useMemo(
+    () => LOCALE_CACHE[lang] ?? de,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [lang, loadedLocaleVersion]
+  );
 
   useEffect(() => {
     if (typeof document === 'undefined') return;

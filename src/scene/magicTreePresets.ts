@@ -2,7 +2,7 @@ import { GarlandStyle, PlacedGift, PlacedOrnament } from '../types';
 import { clampGiftPosition, getTreeHalfWidthAtY, GIFT_STYLES, TREE_CENTER_X } from './treeData';
 
 export interface MagicTreeDecorResult {
-  themeIndex: 0 | 1 | 2 | 3;
+  themeIndex: 0 | 1 | 2 | 3 | 4 | 5;
   styleLabel: string;
   ornaments: PlacedOrnament[];
   gifts: PlacedGift[];
@@ -64,7 +64,7 @@ const GIFT_SLOTS: Array<{ x: number; y: number; w: number; h: number }> = [
   { x: 318, y: 608, w: 38, h: 31 },
 ];
 
-export const MAGIC_TREE_THEME_COUNT = 4;
+export const MAGIC_TREE_THEME_COUNT = 6;
 
 /**
  * Generates a curated, harmonious full-tree Christmas decoration preset
@@ -92,11 +92,23 @@ export function buildMagicTreeDecorations(now: number, presetIndex: number): Mag
     styleLabel = 'Wald & Natur';
     garlandStyle = 3;
     giftStyleIndices = [1, 3, 6, 4];
-  } else {
+  } else if (theme === 3) {
     styleLabel = 'Winterzauber';
     garlandStyle = 3;
     giftStyleIndices = [2, 4, 5, 2];
+  } else if (theme === 4) {
+    styleLabel = 'Zuckerstangen & Glöckchen';
+    garlandStyle = 4;
+    giftStyleIndices = [0, 4, 3, 0];
+  } else {
+    styleLabel = 'Wichtel & Bärchen';
+    garlandStyle = 1;
+    giftStyleIndices = [1, 4, 0, 6];
   }
+
+  let specialSlotCounter = 0;
+  let accentSlotCounter = 0;
+  let secondarySlotCounter = 0;
 
   CANOPY_SLOTS.forEach((slot, idx) => {
     const halfW = Math.max(12, getTreeHalfWidthAtY(slot.y) - 14);
@@ -198,7 +210,7 @@ export function buildMagicTreeDecorations(now: number, presetIndex: number): Mag
         accentColor = '#fff2c4';
         pattern = idx % 2 === 0 ? 'star' : 'solid';
       }
-    } else {
+    } else if (theme === 3) {
       // Winterzauber: sapphire midnight-blue, pearl & silver-gold baubles + angels + fairy lights
       if (slot.role === 'special' && idx < 18) {
         kind = 'angel';
@@ -220,6 +232,183 @@ export function buildMagicTreeDecorations(now: number, presetIndex: number): Mag
         color = idx % 2 === 0 ? '#25528d' : '#1e4273';
         accentColor = '#dbe9ff';
         pattern = idx % 2 === 0 ? 'frost' : 'swirl';
+      }
+    } else if (theme === 4) {
+      // Zuckerstangen & Glöckchen: plush red metallic tinsel garland + candy canes, bells, hearts, stars & candy-stripe baubles
+      if (slot.role === 'special') {
+        kind = 'bell';
+        color = '#f2c75a';
+        accentColor = '#cf1e31';
+        tilt = (specialSlotCounter % 2 === 0 ? -1 : 1) * 0.08;
+        pattern = undefined;
+        specialSlotCounter++;
+      } else if (slot.role === 'accent') {
+        if (accentSlotCounter % 2 === 0) {
+          kind = 'candycane';
+          color = '#d81b2c';
+          accentColor = '#fffaf3';
+          tilt = (accentSlotCounter % 4 === 0 ? -1 : 1) * 0.14;
+        } else {
+          kind = 'heart';
+          color = '#cf1e31';
+          accentColor = '#f2cf74';
+          tilt = (accentSlotCounter % 4 === 1 ? 1 : -1) * 0.09;
+        }
+        pattern = undefined;
+        accentSlotCounter++;
+      } else if (slot.role === 'secondary') {
+        const charmOrder: Array<'star' | 'candycane' | 'bell' | 'heart'> = [
+          'star',
+          'candycane',
+          'star',
+          'bell',
+          'heart',
+          'star',
+          'candycane',
+          'star',
+        ];
+        kind = charmOrder[secondarySlotCounter % charmOrder.length];
+        if (kind === 'star') {
+          const isSilver = secondarySlotCounter % 3 === 0;
+          color = isSilver ? '#e8eef6' : '#f4cf6a';
+          accentColor = isSilver ? '#ffffff' : '#fff2be';
+          tilt = (secondarySlotCounter % 2 === 0 ? -1 : 1) * 0.1;
+        } else if (kind === 'candycane') {
+          color = '#d81b2c';
+          accentColor = '#fffaf3';
+          tilt = (secondarySlotCounter % 2 === 0 ? 1 : -1) * 0.15;
+        } else if (kind === 'bell') {
+          color = '#f2c75a';
+          accentColor = '#cf1e31';
+          tilt = -0.07;
+        } else {
+          color = '#cf1e31';
+          accentColor = '#f2cf74';
+          tilt = 0.08;
+        }
+        pattern = undefined;
+        secondarySlotCounter++;
+      } else {
+        kind = 'bauble';
+        if (idx % 3 === 0) {
+          color = '#c81e2c';
+          accentColor = '#fffaf2';
+          pattern = 'stripe';
+        } else if (idx % 3 === 1) {
+          color = '#d9a438';
+          accentColor = '#fff4cc';
+          pattern = 'star';
+        } else {
+          color = '#efeae2';
+          accentColor = '#c81e2c';
+          pattern = 'swirl';
+        }
+      }
+    } else {
+      // Wichtel & Bärchen: storybook tree with gnomes, teddy bears, snowmen, charms & golden pearl garland
+      if (slot.role === 'special') {
+        const heroOrder: Array<'snowman' | 'gnome' | 'bear'> = ['snowman', 'gnome', 'bear'];
+        kind = heroOrder[specialSlotCounter % heroOrder.length];
+        if (kind === 'snowman') {
+          color = '#f4f9fc';
+          accentColor = '#e62336';
+          tilt = -0.05;
+        } else if (kind === 'gnome') {
+          color = '#d11423';
+          accentColor = '#ffffff';
+          tilt = 0.06;
+        } else {
+          color = '#b57537';
+          accentColor = '#f3cd92';
+          tilt = -0.06;
+        }
+        pattern = undefined;
+        specialSlotCounter++;
+      } else if (slot.role === 'accent') {
+        const accentOrder: Array<'star' | 'bear' | 'snowman' | 'heart' | 'gnome' | 'bell'> = [
+          'star',
+          'bear',
+          'snowman',
+          'heart',
+          'gnome',
+          'bell',
+        ];
+        kind = accentOrder[accentSlotCounter % accentOrder.length];
+        if (kind === 'bear') {
+          color = '#b57537';
+          accentColor = '#f3cd92';
+          tilt = 0.06;
+        } else if (kind === 'snowman') {
+          color = '#f4f9fc';
+          accentColor = '#e62336';
+          tilt = -0.06;
+        } else if (kind === 'gnome') {
+          color = '#d11423';
+          accentColor = '#ffffff';
+          tilt = 0.07;
+        } else if (kind === 'heart') {
+          color = '#cf1e31';
+          accentColor = '#f2cf74';
+          tilt = -0.08;
+        } else if (kind === 'bell') {
+          color = '#f2c75a';
+          accentColor = '#cf1e31';
+          tilt = 0.08;
+        } else {
+          color = '#f4cf6a';
+          accentColor = '#fff2be';
+          tilt = 0.09;
+        }
+        pattern = undefined;
+        accentSlotCounter++;
+      } else if (slot.role === 'secondary') {
+        const charmOrder: Array<'star' | 'heart' | 'bell' | 'candycane'> = [
+          'star',
+          'heart',
+          'bell',
+          'candycane',
+        ];
+        kind = charmOrder[secondarySlotCounter % charmOrder.length];
+        if (kind === 'star') {
+          const isSilver = secondarySlotCounter % 4 === 0;
+          color = isSilver ? '#e8eef6' : '#f4cf6a';
+          accentColor = isSilver ? '#ffffff' : '#fff2be';
+          tilt = -0.09;
+        } else if (kind === 'heart') {
+          color = '#cf1e31';
+          accentColor = '#f2cf74';
+          tilt = 0.08;
+        } else if (kind === 'bell') {
+          color = '#f2c75a';
+          accentColor = '#cf1e31';
+          tilt = -0.07;
+        } else {
+          color = '#d81b2c';
+          accentColor = '#fffaf3';
+          tilt = 0.13;
+        }
+        pattern = undefined;
+        secondarySlotCounter++;
+      } else {
+        kind = 'bauble';
+        const paletteMod = idx % 4;
+        if (paletteMod === 0) {
+          color = '#c8202e';
+          accentColor = '#f5d27d';
+          pattern = 'star';
+        } else if (paletteMod === 1) {
+          color = '#d9a438';
+          accentColor = '#fff4cc';
+          pattern = 'swirl';
+        } else if (paletteMod === 2) {
+          color = '#1f7453';
+          accentColor = '#f5d27d';
+          pattern = 'star';
+        } else {
+          color = '#efeae2';
+          accentColor = '#d8a94a';
+          pattern = 'frost';
+        }
       }
     }
 
@@ -255,7 +444,7 @@ export function buildMagicTreeDecorations(now: number, presetIndex: number): Mag
   });
 
   return {
-    themeIndex: theme as 0 | 1 | 2 | 3,
+    themeIndex: theme as 0 | 1 | 2 | 3 | 4 | 5,
     styleLabel,
     ornaments,
     gifts,

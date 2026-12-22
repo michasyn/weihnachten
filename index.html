@@ -42,9 +42,78 @@
       name="twitter:image:alt"
       content="Weihnachtsbaum-Simulator 2026 – Reich geschmückter Weihnachtsbaum mit Weihnachtsmann, Engel und Wichtel"
     />
+    <style>
+      html,
+      body {
+        margin: 0;
+        background-color: #081428;
+        color: #f8f3e8;
+        font-family: system-ui, -apple-system, sans-serif;
+      }
+      .boot-fallback {
+        display: flex;
+        min-height: 100vh;
+        min-height: 100dvh;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        box-sizing: border-box;
+        text-align: center;
+      }
+      .boot-card {
+        max-width: 340px;
+        width: 100%;
+        border-radius: 22px;
+        border: 1px solid rgba(231, 201, 128, 0.34);
+        background: #0d1c36;
+        padding: 28px 24px;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+      }
+      .boot-card h1 {
+        margin: 0 0 10px;
+        font-size: 20px;
+        font-weight: 600;
+        color: #fdf6e7;
+      }
+      .boot-card p {
+        margin: 0 0 20px;
+        font-size: 14px;
+        line-height: 1.5;
+        color: rgba(219, 228, 243, 0.85);
+      }
+      .boot-btn {
+        width: 100%;
+        min-height: 44px;
+        border: 0;
+        border-radius: 14px;
+        background: linear-gradient(180deg, #eed082, #cfa042);
+        color: #1b1407;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+    </style>
   </head>
   <body class="bg-[#081428] text-[#f8f3e8] antialiased overflow-hidden select-none">
     <div id="root"></div>
+    <script>
+      (function () {
+        var shown = false;
+        function showFallback() {
+          if (shown || window.__APP_MOUNTED__) return;
+          var root = document.getElementById('root');
+          if (!root || root.childNodes.length > 0) return;
+          shown = true;
+          root.innerHTML =
+            '<div class="boot-fallback"><div class="boot-card">' +
+            '<h1>Weihnachtsbaum-Simulator</h1>' +
+            '<p>Die Vorschau konnte gerade nicht vollst\u00e4ndig geladen werden (z.\u00a0B. kurzzeitiges Verbindungslimit). Bitte warte kurz und lade die Seite neu.</p>' +
+            '<button type="button" class="boot-btn" onclick="window.location.reload()">Neu laden</button>' +
+            '</div></div>';
+        }
+        window.setTimeout(showFallback, 6500);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

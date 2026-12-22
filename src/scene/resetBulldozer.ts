@@ -221,6 +221,9 @@ export function triggerBulldozerReset(
       } else if (garlandStyle === 2) {
         color = i % 2 === 0 ? '#e8b638' : '#f7d872';
         accent = '#fff6ce';
+      } else if (garlandStyle === 4) {
+        color = i % 2 === 0 ? '#d01224' : '#f42b3f';
+        accent = '#ffbcc4';
       } else {
         color = '#ffe89c';
         accent = '#fff9de';
@@ -242,7 +245,10 @@ export function triggerBulldozerReset(
         style: garlandStyle,
         color,
         accent,
-        size: garlandStyle === 2 ? 7.5 + Math.random() * 3.5 : 4 + Math.random() * 2.5,
+        size:
+          garlandStyle === 2 || garlandStyle === 4
+            ? 7.5 + Math.random() * 3.5
+            : 4 + Math.random() * 2.5,
       });
     }
   }
@@ -540,9 +546,9 @@ export function drawFallingGarlandPieces(
     ctx.translate(gp.x, gp.y);
     ctx.rotate(gp.rotation);
 
-    if (gp.style === 2) {
-      // Fluffy golden foil Lametta tinsel tuft
-      ctx.strokeStyle = '#a87216';
+    if (gp.style === 2 || gp.style === 4) {
+      // Fluffy golden or crimson foil tinsel tuft
+      ctx.strokeStyle = gp.style === 4 ? '#7a0814' : '#a87216';
       ctx.lineWidth = 2;
       ctx.lineCap = 'round';
       ctx.beginPath();

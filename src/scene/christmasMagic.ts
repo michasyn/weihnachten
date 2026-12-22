@@ -132,9 +132,17 @@ function getSceneMagicMetrics(scene: SceneState): { magic: number; allLightsOn: 
   for (let i = 0; i < scene.ornaments.length; i++) {
     const kind = scene.ornaments[i].kind;
     if (kind === 'bauble') hasBauble = true;
-    else if (kind === 'angel') hasAngel = true;
-    else if (kind === 'bow') hasBow = true;
-    else if (kind === 'pinecone' || kind === 'berries' || kind === 'apple' || kind === 'acorn') {
+    else if (kind === 'angel' || kind === 'snowman' || kind === 'bear' || kind === 'gnome') {
+      hasAngel = true;
+    } else if (
+      kind === 'bow' ||
+      kind === 'star' ||
+      kind === 'bell' ||
+      kind === 'heart' ||
+      kind === 'candycane'
+    ) {
+      hasBow = true;
+    } else if (kind === 'pinecone' || kind === 'berries' || kind === 'apple' || kind === 'acorn') {
       hasNature = true;
     }
   }
@@ -195,7 +203,7 @@ function createSingleShootingStar(
     endNy,
     arcLift: 0.025 + Math.random() * 0.03,
     bornAt: now + delayMs,
-    durationMs: isShower ? 2100 + Math.random() * 750 : 2850 + Math.random() * 650,
+    durationMs: (isShower ? 2100 + Math.random() * 750 : 2850 + Math.random() * 650) / 0.8,
     caught: false,
     isShower,
   };

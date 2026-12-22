@@ -2,9 +2,15 @@ export type DecorationTool = 'bauble' | 'nature' | 'angel' | 'bow' | 'gift' | nu
 
 export type BaublePaletteId = 'mix' | 'candy' | 'ruby' | 'gold' | 'emerald' | 'sapphire' | 'pearl';
 
-export type NatureVariant = 'pinecone' | 'berries' | 'apple' | 'acorn';
+export type ConcreteNatureVariant = 'pinecone' | 'berries' | 'apple' | 'acorn';
 
-export type GarlandStyle = 0 | 1 | 2 | 3;
+export type NatureVariant = 'mix' | ConcreteNatureVariant;
+
+export type FigureVariant = 'angel' | 'snowman' | 'bear' | 'gnome';
+
+export type BowVariant = 'bow' | 'star' | 'bell' | 'heart' | 'candycane';
+
+export type GarlandStyle = 0 | 1 | 2 | 3 | 4;
 
 export type SkyMode = 'light-snow' | 'heavy-snow' | 'aurora';
 
@@ -24,7 +30,21 @@ export interface CandleState {
 
 export interface PlacedOrnament {
   id: string;
-  kind: 'bauble' | 'angel' | 'bow' | 'pinecone' | 'berries' | 'apple' | 'acorn';
+  kind:
+    | 'bauble'
+    | 'angel'
+    | 'snowman'
+    | 'bear'
+    | 'gnome'
+    | 'bow'
+    | 'star'
+    | 'bell'
+    | 'heart'
+    | 'candycane'
+    | 'pinecone'
+    | 'berries'
+    | 'apple'
+    | 'acorn';
   x: number;
   y: number;
   color: string;

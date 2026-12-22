@@ -1,4 +1,4 @@
-import { BaublePaletteId, CandleState, NatureVariant } from '../types';
+import { BaublePaletteId, BowVariant, CandleState, FigureVariant, NatureVariant } from '../types';
 
 /**
  * Virtual stage dimensions centered on the Christmas tree.
@@ -187,11 +187,34 @@ export const BAUBLE_PALETTES: BaubleSwatch[] = [
   },
 ];
 
+export const CONCRETE_NATURE_VARIANTS: ReadonlyArray<'pinecone' | 'berries' | 'apple' | 'acorn'> = [
+  'pinecone',
+  'berries',
+  'apple',
+  'acorn',
+];
+
 export const NATURE_OPTIONS: Array<{ id: NatureVariant; label: string }> = [
+  { id: 'mix', label: 'Gemischt' },
   { id: 'pinecone', label: 'Zapfen' },
   { id: 'berries', label: 'Beeren' },
   { id: 'apple', label: 'Äpfel' },
   { id: 'acorn', label: 'Eicheln' },
+];
+
+export const FIGURE_OPTIONS: Array<{ id: FigureVariant; label: string }> = [
+  { id: 'angel', label: 'Engel' },
+  { id: 'snowman', label: 'Schneemann' },
+  { id: 'bear', label: 'Bärchen' },
+  { id: 'gnome', label: 'Wichtel' },
+];
+
+export const BOW_OPTIONS: Array<{ id: BowVariant; label: string }> = [
+  { id: 'bow', label: 'Schleife' },
+  { id: 'star', label: 'Sternchen' },
+  { id: 'bell', label: 'Glöckchen' },
+  { id: 'heart', label: 'Herzchen' },
+  { id: 'candycane', label: 'Zuckerstange' },
 ];
 
 export const GIFT_STYLES: Array<{
@@ -213,4 +236,5 @@ export const GARLAND_LABELS: Record<number, string> = {
   1: 'Goldperlen',
   2: 'Lametta',
   3: 'Lichterglanz',
+  4: 'Rote Girlande',
 };
