@@ -69,7 +69,7 @@ class ChristmasSoundEngine {
   private activeAngelRestoreAudioEl: HTMLAudioElement | null = null;
   private angelRestoreChoirDuckActive = false;
   private angelRestoreChoirPlayToken = 0;
-  private readonly angelRestoreChoirVolume = 0.28;
+  private readonly angelRestoreChoirVolume = 0.196;
   private readonly santaHoHoHoSrc =
     './assets/aistudio/freesound_community-hohoho-36506_474a2bcc.mp3';
   private readonly santaLaughSrc =
@@ -2710,7 +2710,7 @@ class ChristmasSoundEngine {
     wandHarp.forEach((freq, i) => {
       this.playChristmasBell(freq, {
         startOffset: 3.8 + i * 0.11,
-        gainPeak: 0.044 - i * 0.002,
+        gainPeak: 0.031 - i * 0.0014,
         duration: 2.3 - i * 0.09,
         brightness: 1.14,
         pan: -0.45 + (i / (wandHarp.length - 1)) * 0.9,
@@ -2719,8 +2719,8 @@ class ChristmasSoundEngine {
       });
     });
 
-    this.playSleighShimmer(4.0, 0.024, 7);
-    this.playSleighShimmer(4.9, 0.02, 6);
+    this.playSleighShimmer(4.0, 0.017, 7);
+    this.playSleighShimmer(4.9, 0.014, 6);
   }
 
   /** Short, warm woody two-note descending "tock-tock" reject cue (marimba/woodblock character) */
