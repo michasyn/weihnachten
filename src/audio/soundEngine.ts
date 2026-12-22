@@ -63,12 +63,21 @@ class ChristmasSoundEngine {
   private hallelujahDuckActive = false;
   private hallelujahPlayToken = 0;
   private readonly hallelujahVolume = 0.3;
+  private angelRestoreChoirBuffer: AudioBuffer | null = null;
+  private angelRestoreChoirLoading: Promise<AudioBuffer | null> | null = null;
+  private activeAngelRestoreSource: AudioBufferSourceNode | null = null;
+  private activeAngelRestoreAudioEl: HTMLAudioElement | null = null;
+  private angelRestoreChoirDuckActive = false;
+  private angelRestoreChoirPlayToken = 0;
+  private readonly angelRestoreChoirVolume = 0.28;
   private readonly santaHoHoHoSrc =
     './assets/aistudio/freesound_community-hohoho-36506_474a2bcc.mp3';
   private readonly santaLaughSrc =
     './assets/aistudio/koiroylers-man-laughing-355974_4c15d3bc.mp3';
   private readonly lamettaSrc = './assets/aistudio/mehr-lametta_ddcd76e9.mp3';
   private readonly hallelujahSrc = './assets/aistudio/hallelujah_d2f19dbf.mp3';
+  private readonly angelRestoreChoirSrc =
+    './assets/aistudio/_angels_Choir__5_Seconds__C-major__Aaaah__ec8889a5.mp3';
   private readonly ornamentClipSpecs: Record<
     OrnamentClipId,
     { src: string; gain: number; reverb: number; overlap: boolean }
@@ -81,19 +90,19 @@ class ChristmasSoundEngine {
     },
     bear: {
       src: './assets/aistudio/teddy_768bb56b.mp3',
-      gain: 0.52,
+      gain: 0.36,
       reverb: 0.1,
       overlap: false,
     },
     gnome: {
       src: './assets/aistudio/wichtel_685ee033.mp3',
-      gain: 0.5,
+      gain: 0.35,
       reverb: 0.1,
       overlap: false,
     },
     snowman: {
       src: './assets/aistudio/Yippie_38d53374.mp3',
-      gain: 0.48,
+      gain: 0.34,
       reverb: 0.12,
       overlap: false,
     },
@@ -798,7 +807,9 @@ class ChristmasSoundEngine {
   }
 
   private getEffectiveMusicTargetVolume(): number {
-    return this.hallelujahDuckActive ? this.targetMusicVolume * 0.25 : this.targetMusicVolume;
+    return this.hallelujahDuckActive || this.angelRestoreChoirDuckActive
+      ? this.targetMusicVolume * 0.25
+      : this.targetMusicVolume;
   }
 
   private duckMusicForHallelujah(): void {
@@ -812,8 +823,166 @@ class ChristmasSoundEngine {
     if (!this.hallelujahDuckActive) return;
     this.hallelujahDuckActive = false;
     if (this.isMusicPlaying) {
-      this.fadeMusicTo(this.targetMusicVolume, 900);
+      this.fadeMusicTo(this.getEffectiveMusicTargetVolume(), 900);
     }
+  }
+
+  private duckMusicForAngelRestoreChoir(): void {
+    this.angelRestoreChoirDuckActive = true;
+    if (this.isMusicPlaying) {
+      this.fadeMusicTo(this.getEffectiveMusicTargetVolume(), 420);
+    }
+  }
+
+  private restoreMusicFromAngelRestoreChoir(): void {
+    if (!this.angelRestoreChoirDuckActive) return;
+    this.angelRestoreChoirDuckActive = false;
+    if (this.isMusicPlaying) {
+      this.fadeMusicTo(this.getEffectiveMusicTargetVolume(), 1100);
+    }
+  }
+
+  /** Preloads & decodes the uploaded Angel Choir MP3 for the post-fire tree restoration */
+  private preloadAngelRestoreChoir(): Promise<AudioBuffer | null> {
+    if (this.angelRestoreChoirBuffer) {
+      return Promise.resolve(this.angelRestoreChoirBuffer);
+    }
+    if (this.angelRestoreChoirLoading) {
+      return this.angelRestoreChoirLoading;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx || typeof fetch !== 'function') {
+      return Promise.resolve(null);
+    }
+
+    this.angelRestoreChoirLoading = fetch(this.angelRestoreChoirSrc)
+      .then((res) => {
+        if (!res.ok) throw new Error('Failed to load Angel Restore Choir audio');
+        return res.arrayBuffer();
+      })
+      .then((arrayBuf) => ctx.decodeAudioData(arrayBuf.slice(0)))
+      .then((decoded) => {
+        this.angelRestoreChoirBuffer = decoded;
+        return decoded;
+      })
+      .catch(() => {
+        this.angelRestoreChoirLoading = null;
+        return null;
+      });
+
+    return this.angelRestoreChoirLoading;
+  }
+
+  private stopActiveAngelRestoreChoirImmediate(): void {
+    if (this.activeAngelRestoreSource) {
+      const src = this.activeAngelRestoreSource;
+      this.activeAngelRestoreSource = null;
+      try {
+        src.onended = null;
+        src.stop();
+      } catch {
+        // Ignore already-stopped source
+      }
+    }
+    if (this.activeAngelRestoreAudioEl) {
+      try {
+        this.activeAngelRestoreAudioEl.onended = null;
+        this.activeAngelRestoreAudioEl.pause();
+        this.activeAngelRestoreAudioEl.currentTime = 0;
+      } catch {
+        // Ignore audio element stop errors
+      }
+    }
+  }
+
+  private playAngelRestoreChoirBuffer(
+    audioCtx: AudioContext,
+    buffer: AudioBuffer,
+    token: number
+  ): void {
+    if (!this.masterGain) return;
+    const now = audioCtx.currentTime;
+    const src = audioCtx.createBufferSource();
+    src.buffer = buffer;
+
+    const gain = audioCtx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(this.angelRestoreChoirVolume, now + 0.03);
+
+    src.connect(gain);
+    gain.connect(this.masterGain);
+
+    this.activeAngelRestoreSource = src;
+    this.duckMusicForAngelRestoreChoir();
+
+    src.onended = () => {
+      if (this.activeAngelRestoreSource === src) {
+        this.activeAngelRestoreSource = null;
+      }
+      if (this.angelRestoreChoirPlayToken === token) {
+        this.restoreMusicFromAngelRestoreChoir();
+      }
+    };
+
+    src.start(now);
+  }
+
+  private playAngelRestoreChoirFallback(token: number): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const audio = this.activeAngelRestoreAudioEl ?? new Audio(this.angelRestoreChoirSrc);
+      audio.src = this.angelRestoreChoirSrc;
+      audio.volume = this.angelRestoreChoirVolume;
+      audio.currentTime = 0;
+      this.activeAngelRestoreAudioEl = audio;
+      this.duckMusicForAngelRestoreChoir();
+
+      audio.onended = () => {
+        if (this.angelRestoreChoirPlayToken === token) {
+          this.restoreMusicFromAngelRestoreChoir();
+        }
+      };
+
+      const p = audio.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
+          if (this.angelRestoreChoirPlayToken === token) {
+            this.restoreMusicFromAngelRestoreChoir();
+          }
+        });
+      }
+    } catch {
+      if (this.angelRestoreChoirPlayToken === token) {
+        this.restoreMusicFromAngelRestoreChoir();
+      }
+    }
+  }
+
+  private triggerAngelRestoreChoirClip(): void {
+    const ctx = this.ensureContext();
+    this.angelRestoreChoirPlayToken += 1;
+    const token = this.angelRestoreChoirPlayToken;
+    this.stopActiveAngelRestoreChoirImmediate();
+
+    if (ctx && this.angelRestoreChoirBuffer) {
+      this.playAngelRestoreChoirBuffer(ctx, this.angelRestoreChoirBuffer, token);
+      return;
+    }
+
+    if (ctx) {
+      void this.preloadAngelRestoreChoir().then((decoded) => {
+        if (this.angelRestoreChoirPlayToken !== token) return;
+        if (decoded && this.ctx) {
+          this.stopActiveAngelRestoreChoirImmediate();
+          this.playAngelRestoreChoirBuffer(this.ctx, decoded, token);
+        } else {
+          this.playAngelRestoreChoirFallback(token);
+        }
+      });
+      return;
+    }
+
+    this.playAngelRestoreChoirFallback(token);
   }
 
   /** Preloads & decodes the uploaded "Halleluja" choir MP3 into Web Audio memory */
@@ -2329,6 +2498,8 @@ class ChristmasSoundEngine {
   /** Crackling Christmas-tree fire whoosh & roaring flames (audible on both phone & desktop speakers) */
   public playTreeFireIgnite(): void {
     const ctx = this.ensureContext();
+    // Preload the angel restoration choir MP3 early so it is decoded and ready ~19s later
+    void this.preloadAngelRestoreChoir();
     if (!ctx || !this.dryBus || !this.reverbSend) return;
 
     const now = ctx.currentTime;
@@ -2526,39 +2697,30 @@ class ChristmasSoundEngine {
     });
   }
 
-  /** Heavenly angel choir & shimmering golden wand glissando restoring the fresh green tree */
+  /** Heavenly angel choir clip & shimmering golden wand glissando restoring the fresh green tree */
   public playAngelTreeRestoreMagic(): void {
+    // Play the uploaded C-major Angel Choir MP3 as the Christmas Angel conjures the fresh tree
+    this.triggerAngelRestoreChoirClip();
+
     const ctx = this.ensureContext();
     if (!ctx || !this.dryBus || !this.reverbSend) return;
 
-    // Gentle ethereal choir entrance as the Christmas Angel glides into frame
-    const choirNotes = [523.25, 659.25, 783.99, 1046.5];
-    const pans = [-0.4, -0.14, 0.14, 0.4];
-    choirNotes.forEach((freq, i) => {
-      this.playAngelicChoirVoice(freq, {
-        startOffset: 0.15 + i * 0.06,
-        gainPeak: 0.062,
-        duration: 3.6,
-        pan: pans[i],
-      });
-    });
-
-    // Radiant ascending golden wand glissando synchronized with the tree restoration sweep (~1.7s in)
+    // Delicate C-major golden wand sparkle synchronized with the tree restoration sweep (~3.8s after choir start)
     const wandHarp = [523.25, 587.33, 659.25, 783.99, 987.77, 1174.66, 1318.51, 1567.98, 2093.0];
     wandHarp.forEach((freq, i) => {
       this.playChristmasBell(freq, {
-        startOffset: 1.55 + i * 0.11,
-        gainPeak: 0.072 - i * 0.003,
-        duration: 2.5 - i * 0.1,
-        brightness: 1.16,
+        startOffset: 3.8 + i * 0.11,
+        gainPeak: 0.044 - i * 0.002,
+        duration: 2.3 - i * 0.09,
+        brightness: 1.14,
         pan: -0.45 + (i / (wandHarp.length - 1)) * 0.9,
-        reverb: 1.65,
+        reverb: 1.55,
         character: i >= 5 ? 'glass' : 'celesta',
       });
     });
 
-    this.playSleighShimmer(1.75, 0.032, 7);
-    this.playSleighShimmer(2.65, 0.028, 6);
+    this.playSleighShimmer(4.0, 0.024, 7);
+    this.playSleighShimmer(4.9, 0.02, 6);
   }
 
   /** Short, warm woody two-note descending "tock-tock" reject cue (marimba/woodblock character) */

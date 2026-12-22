@@ -386,7 +386,7 @@ export function stepFireRescue(
     state.sizzleAudioFired = true;
     events.shouldPlayCharredSizzle = true;
   }
-  if (!state.angelAudioFired && elapsedSec >= ANGEL_START_SEC + 0.25) {
+  if (!state.angelAudioFired && elapsedSec >= ANGEL_START_SEC - 2.0) {
     state.angelAudioFired = true;
     events.shouldPlayAngelMagic = true;
   }

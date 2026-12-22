@@ -183,7 +183,8 @@ export interface TranslationDictionary {
     treeClearing: string;
     treeReset: string;
     secretsReset: string;
-    shakeToReset: string;
+    shakeToResetMobile: string;
+    shakeToResetDesktop: string;
     santaWiggleGift: string;
     santaHoHoHo: string;
     skyAurora: string;

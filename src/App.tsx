@@ -889,8 +889,19 @@ export default function App() {
         // Ignore vibration errors on restricted devices
       }
     }
-    showToast(tRef.current.toasts.shakeToReset, 3600);
-  }, [showToast]);
+    const isMobileDevice =
+      isIOS ||
+      isAndroid ||
+      (typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(pointer: coarse)').matches);
+    showToast(
+      isMobileDevice
+        ? tRef.current.toasts.shakeToResetMobile
+        : tRef.current.toasts.shakeToResetDesktop,
+      3600
+    );
+  }, [isIOS, isAndroid, showToast]);
 
   const handleResetAfterFire = useCallback(() => {
     const now = performance.now();

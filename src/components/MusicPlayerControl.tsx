@@ -195,7 +195,7 @@ export const MusicPlayerControl: React.FC<MusicPlayerControlProps> = ({
             </div>
 
             {/* Scrollable Song List with Full Titles */}
-            <div className="max-h-[min(45dvh,276px)] space-y-0.5 overflow-y-auto pr-0.5">
+            <div className="max-h-[min(45dvh,284px)] space-y-1 overflow-y-auto">
               {tracks.map((track, index) => {
                 const isSelected = activeTrackIndex === index;
                 const isTrackPlaying = isSelected && isPlaying;
@@ -211,10 +211,10 @@ export const MusicPlayerControl: React.FC<MusicPlayerControlProps> = ({
                     aria-checked={isSelected}
                     aria-label={actionLabel}
                     onClick={() => onSelectTrack(index)}
-                    className={`flex w-full min-h-[42px] items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
+                    className={`flex w-full min-h-[42px] items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#f2d27d] cursor-pointer ${
                       isSelected
-                        ? 'bg-[#f1cf79]/18 text-[#fff5dc] ring-1 ring-[#f1cf79]/45'
-                        : 'text-[#dce5f5]/90 hover:bg-white/8 hover:text-[#fff7e6]'
+                        ? 'border-[#f1cf79]/45 bg-[#f1cf79]/18 text-[#fff5dc]'
+                        : 'border-transparent text-[#dce5f5]/90 hover:bg-white/8 hover:text-[#fff7e6]'
                     }`}
                   >
                     <span
