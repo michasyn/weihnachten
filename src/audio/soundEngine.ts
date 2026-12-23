@@ -69,7 +69,7 @@ class ChristmasSoundEngine {
   private activeAngelRestoreAudioEl: HTMLAudioElement | null = null;
   private angelRestoreChoirDuckActive = false;
   private angelRestoreChoirPlayToken = 0;
-  private readonly angelRestoreChoirVolume = 0.196;
+  private readonly angelRestoreChoirVolume = 0.18;
   private readonly santaHoHoHoSrc =
     './assets/aistudio/freesound_community-hohoho-36506_474a2bcc.mp3';
   private readonly santaLaughSrc =
@@ -2705,22 +2705,22 @@ class ChristmasSoundEngine {
     const ctx = this.ensureContext();
     if (!ctx || !this.dryBus || !this.reverbSend) return;
 
-    // Delicate C-major golden wand sparkle synchronized with the tree restoration sweep (~3.8s after choir start)
+    // Radiant ascending golden wand glissando synchronized with the tree restoration sweep (~3.8s after choir start)
     const wandHarp = [523.25, 587.33, 659.25, 783.99, 987.77, 1174.66, 1318.51, 1567.98, 2093.0];
     wandHarp.forEach((freq, i) => {
       this.playChristmasBell(freq, {
         startOffset: 3.8 + i * 0.11,
-        gainPeak: 0.031 - i * 0.0014,
-        duration: 2.3 - i * 0.09,
-        brightness: 1.14,
+        gainPeak: 0.072 - i * 0.003,
+        duration: 2.5 - i * 0.1,
+        brightness: 1.16,
         pan: -0.45 + (i / (wandHarp.length - 1)) * 0.9,
-        reverb: 1.55,
+        reverb: 1.65,
         character: i >= 5 ? 'glass' : 'celesta',
       });
     });
 
-    this.playSleighShimmer(4.0, 0.017, 7);
-    this.playSleighShimmer(4.9, 0.014, 6);
+    this.playSleighShimmer(4.0, 0.032, 7);
+    this.playSleighShimmer(4.9, 0.028, 6);
   }
 
   /** Short, warm woody two-note descending "tock-tock" reject cue (marimba/woodblock character) */
